@@ -1,3 +1,4 @@
+use crate::config::ResolvedUiLanguage;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -117,8 +118,11 @@ pub struct AudioCapturer {
 }
 
 enum CaptureCommand {
-    Start(std::sync::mpsc::Sender<Result<String, String>>),
-    Stop(std::sync::mpsc::Sender<Result<CapturedAudio, String>>),
+    Start(ResolvedUiLanguage, std::sync::mpsc::Sender<Result<String, String>>),
+    Stop(
+        ResolvedUiLanguage,
+        std::sync::mpsc::Sender<Result<CapturedAudio, String>>,
+    ),
     Cancel,
 }
 
@@ -141,11 +145,11 @@ impl AudioCapturer {
 
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
-                        CaptureCommand::Start(reply) => {
+                        CaptureCommand::Start(lang, reply) => {
                             // Drop any stale capture first
                             active = None;
                             level_thread.store(0.0f32.to_bits(), Ordering::Relaxed);
-                            match start_stream(Arc::clone(&level_thread)) {
+                            match start_stream(Arc::clone(&level_thread), lang) {
                                 Ok(cap) => {
                                     let name = cap.device_name.clone();
                                     active = Some(cap);
@@ -156,7 +160,7 @@ impl AudioCapturer {
                                 }
                             }
                         }
-                        CaptureCommand::Stop(reply) => {
+                        CaptureCommand::Stop(lang, reply) => {
                             level_thread.store(0.0f32.to_bits(), Ordering::Relaxed);
                             let res = if let Some(cap) = active.take() {
                                 let duration_ms = cap.started_at.elapsed().as_millis() as u64;
@@ -178,7 +182,12 @@ impl AudioCapturer {
                                     input_device_name: cap.device_name,
                                 })
                             } else {
-                                Err("No había una grabación activa".to_string())
+                                Err(match lang {
+                                    ResolvedUiLanguage::En => "No active recording".to_string(),
+                                    ResolvedUiLanguage::Es => {
+                                        "No había una grabación activa".to_string()
+                                    }
+                                })
                             };
                             let _ = reply.send(res);
                         }
@@ -198,24 +207,40 @@ impl AudioCapturer {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
-    pub fn start(&self) -> Result<String, String> {
+    pub fn start(&self, lang: ResolvedUiLanguage) -> Result<String, String> {
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         self.tx
-            .send(CaptureCommand::Start(reply_tx))
-            .map_err(|_| "El hilo de captura de audio no respondió".to_string())?;
+            .send(CaptureCommand::Start(lang, reply_tx))
+            .map_err(|_| match lang {
+                ResolvedUiLanguage::En => "Audio capture thread did not respond".to_string(),
+                ResolvedUiLanguage::Es => "El hilo de captura de audio no respondió".to_string(),
+            })?;
         reply_rx
             .recv_timeout(CAPTURE_IPC_TIMEOUT)
-            .map_err(|_| "Tiempo de espera agotado al abrir el micrófono".to_string())?
+            .map_err(|_| match lang {
+                ResolvedUiLanguage::En => "Timed out opening microphone".to_string(),
+                ResolvedUiLanguage::Es => {
+                    "Tiempo de espera agotado al abrir el micrófono".to_string()
+                }
+            })?
     }
 
-    pub fn stop(&self) -> Result<CapturedAudio, String> {
+    pub fn stop(&self, lang: ResolvedUiLanguage) -> Result<CapturedAudio, String> {
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         self.tx
-            .send(CaptureCommand::Stop(reply_tx))
-            .map_err(|_| "El hilo de captura de audio no respondió".to_string())?;
+            .send(CaptureCommand::Stop(lang, reply_tx))
+            .map_err(|_| match lang {
+                ResolvedUiLanguage::En => "Audio capture thread did not respond".to_string(),
+                ResolvedUiLanguage::Es => "El hilo de captura de audio no respondió".to_string(),
+            })?;
         reply_rx
             .recv_timeout(CAPTURE_IPC_TIMEOUT)
-            .map_err(|_| "Tiempo de espera agotado al detener el micrófono".to_string())?
+            .map_err(|_| match lang {
+                ResolvedUiLanguage::En => "Timed out stopping microphone".to_string(),
+                ResolvedUiLanguage::Es => {
+                    "Tiempo de espera agotado al detener el micrófono".to_string()
+                }
+            })?
     }
 
     pub fn cancel(&self) {
@@ -223,19 +248,22 @@ impl AudioCapturer {
     }
 }
 
-fn start_stream(level: Arc<AtomicU32>) -> Result<ActiveCapture, String> {
+fn start_stream(level: Arc<AtomicU32>, lang: ResolvedUiLanguage) -> Result<ActiveCapture, String> {
     let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or_else(|| "No se encontró ningún micrófono disponible".to_string())?;
+    let device = host.default_input_device().ok_or_else(|| match lang {
+        ResolvedUiLanguage::En => "No microphone available".to_string(),
+        ResolvedUiLanguage::Es => "No se encontró ningún micrófono disponible".to_string(),
+    })?;
 
-    let device_name = device
-        .name()
-        .unwrap_or_else(|_| "Micrófono predeterminado".to_string());
+    let device_name = device.name().unwrap_or_else(|_| match lang {
+        ResolvedUiLanguage::En => "Default microphone".to_string(),
+        ResolvedUiLanguage::Es => "Micrófono predeterminado".to_string(),
+    });
 
-    let supported_config = device
-        .default_input_config()
-        .map_err(|e| format!("No se pudo leer la configuración del micrófono: {e}"))?;
+    let supported_config = device.default_input_config().map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not read microphone config: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo leer la configuración del micrófono: {e}"),
+    })?;
 
     let sample_format = supported_config.sample_format();
     let config: StreamConfig = supported_config.into();
@@ -284,14 +312,21 @@ fn start_stream(level: Arc<AtomicU32>) -> Result<ActiveCapture, String> {
             None,
         ),
         other => {
-            return Err(format!("Formato de audio no soportado: {other:?}"));
+            return Err(match lang {
+                ResolvedUiLanguage::En => format!("Unsupported audio format: {other:?}"),
+                ResolvedUiLanguage::Es => format!("Formato de audio no soportado: {other:?}"),
+            });
         }
     }
-    .map_err(|e| format!("No se pudo abrir el micrófono ({device_name}): {e}"))?;
+    .map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not open microphone ({device_name}): {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo abrir el micrófono ({device_name}): {e}"),
+    })?;
 
-    stream
-        .play()
-        .map_err(|e| format!("No se pudo iniciar la grabación: {e}"))?;
+    stream.play().map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not start recording: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo iniciar la grabación: {e}"),
+    })?;
 
     Ok(ActiveCapture {
         _stream: stream,

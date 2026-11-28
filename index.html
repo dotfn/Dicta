@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -16,6 +16,11 @@
             window.matchMedia("(prefers-color-scheme: dark)").matches);
         if (isDark) {
           document.documentElement.classList.add("dark");
+        }
+        var forcedLang = params.get("lang");
+        var cachedLang = forcedLang || localStorage.getItem("dicta-ui-lang");
+        if (cachedLang === "en" || cachedLang === "es") {
+          document.documentElement.lang = cachedLang;
         }
         if (window.__TAURI_INTERNALS__ && /Mac/i.test(navigator.userAgent)) {
           document.documentElement.classList.add("vibrant");

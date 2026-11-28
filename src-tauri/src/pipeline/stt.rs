@@ -1,4 +1,4 @@
-use crate::config::LanguageChoice;
+use crate::config::{LanguageChoice, ResolvedUiLanguage};
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -45,12 +45,19 @@ impl WhisperEngine {
         model_path: &Path,
         samples_16k: &[f32],
         language: LanguageChoice,
+        ui_lang: ResolvedUiLanguage,
     ) -> Result<SttResult, String> {
         if !model_path.exists() {
-            return Err(format!(
-                "No se encontró el modelo Whisper en {}. Descárgalo desde Ajustes → Motor STT.",
-                model_path.display()
-            ));
+            return Err(match ui_lang {
+                ResolvedUiLanguage::En => format!(
+                    "Whisper model not found at {}. Download it in Settings → Models.",
+                    model_path.display()
+                ),
+                ResolvedUiLanguage::Es => format!(
+                    "No se encontró el modelo Whisper en {}. Descárgalo desde Ajustes → Modelos.",
+                    model_path.display()
+                ),
+            });
         }
 
         // Minimum ~180ms of audio at 16kHz to avoid whisper artifacts on accidental micro-taps
@@ -74,10 +81,10 @@ impl WhisperEngine {
 
         let started = Instant::now();
 
-        let mut guard = self
-            .loaded
-            .lock()
-            .map_err(|_| "Motor Whisper bloqueado internamente".to_string())?;
+        let mut guard = self.loaded.lock().map_err(|_| match ui_lang {
+            ResolvedUiLanguage::En => "Whisper engine lock poisoned".to_string(),
+            ResolvedUiLanguage::Es => "Motor Whisper bloqueado internamente".to_string(),
+        })?;
 
         let needs_load = match guard.as_ref() {
             Some(existing) => existing.path != model_path,
@@ -88,12 +95,21 @@ impl WhisperEngine {
             let mut ctx_params = WhisperContextParameters::default();
             ctx_params.use_gpu(true);
 
-            let path_str = model_path
-                .to_str()
-                .ok_or_else(|| "La ruta del modelo contiene caracteres no válidos".to_string())?;
+            let path_str = model_path.to_str().ok_or_else(|| match ui_lang {
+                ResolvedUiLanguage::En => "Model path contains invalid characters".to_string(),
+                ResolvedUiLanguage::Es => {
+                    "La ruta del modelo contiene caracteres no válidos".to_string()
+                }
+            })?;
 
-            let ctx = WhisperContext::new_with_params(path_str, ctx_params)
-                .map_err(|e| format!("Error cargando modelo Whisper (Metal): {e}"))?;
+            let ctx = WhisperContext::new_with_params(path_str, ctx_params).map_err(|e| {
+                match ui_lang {
+                    ResolvedUiLanguage::En => format!("Failed to load Whisper model (Metal): {e}"),
+                    ResolvedUiLanguage::Es => {
+                        format!("Error cargando modelo Whisper (Metal): {e}")
+                    }
+                }
+            })?;
 
             *guard = Some(LoadedModel {
                 path: model_path.to_path_buf(),
@@ -102,10 +118,10 @@ impl WhisperEngine {
         }
 
         let loaded = guard.as_ref().expect("model just loaded");
-        let mut state = loaded
-            .ctx
-            .create_state()
-            .map_err(|e| format!("No se pudo inicializar el estado de Whisper: {e}"))?;
+        let mut state = loaded.ctx.create_state().map_err(|e| match ui_lang {
+            ResolvedUiLanguage::En => format!("Could not initialize Whisper state: {e}"),
+            ResolvedUiLanguage::Es => format!("No se pudo inicializar el estado de Whisper: {e}"),
+        })?;
 
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         let threads = std::thread::available_parallelism()
@@ -123,9 +139,10 @@ impl WhisperEngine {
         params.set_single_segment(false);
         params.set_no_context(true);
 
-        state
-            .full(params, audio)
-            .map_err(|e| format!("Error transcribiendo audio con Whisper: {e}"))?;
+        state.full(params, audio).map_err(|e| match ui_lang {
+            ResolvedUiLanguage::En => format!("Whisper transcription error: {e}"),
+            ResolvedUiLanguage::Es => format!("Error transcribiendo audio con Whisper: {e}"),
+        })?;
 
         let mut raw_parts = Vec::new();
         for segment in state.as_iter() {

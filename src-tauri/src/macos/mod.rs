@@ -1,5 +1,46 @@
+use crate::config::{resolve_language_from_tags, ResolvedUiLanguage};
 use serde::{Deserialize, Serialize};
 use tauri::{PhysicalPosition, WebviewWindow};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemLocaleInfo {
+    pub preferred_languages: Vec<String>,
+    pub resolved: ResolvedUiLanguage,
+}
+
+/// Reads macOS `NSLocale.preferredLanguages` directly from Foundation so OS language
+/// detection stays accurate even when WKWebView's `navigator.language` disagrees.
+#[cfg(target_os = "macos")]
+pub fn preferred_languages() -> Vec<String> {
+    use objc2_foundation::NSLocale;
+
+    NSLocale::preferredLanguages()
+        .iter()
+        .map(|lang| lang.to_string())
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn preferred_languages() -> Vec<String> {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(key) {
+            let trimmed = val.split('.').next().unwrap_or("").trim();
+            if !trimmed.is_empty() && trimmed != "C" && trimmed != "POSIX" {
+                return vec![trimmed.replace('_', "-")];
+            }
+        }
+    }
+    vec![]
+}
+
+pub fn system_locale_info() -> SystemLocaleInfo {
+    let preferred_languages = preferred_languages();
+    let resolved = resolve_language_from_tags(&preferred_languages);
+    SystemLocaleInfo {
+        preferred_languages,
+        resolved,
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PermissionsStatus {
@@ -59,10 +100,20 @@ pub fn prompt_accessibility_permission() -> bool {
 /// Returns a brief user-facing HUD notice when Microphone access is not authorized,
 /// or `None` when recording is allowed to proceed.
 pub fn microphone_missing_message(status: &str) -> Option<&'static str> {
+    microphone_missing_message_for(status, ResolvedUiLanguage::Es)
+}
+
+pub fn microphone_missing_message_for(
+    status: &str,
+    lang: ResolvedUiLanguage,
+) -> Option<&'static str> {
     if status == "authorized" {
         None
     } else {
-        Some("Falta permiso de Micrófono")
+        Some(match lang {
+            ResolvedUiLanguage::En => "Microphone permission required",
+            ResolvedUiLanguage::Es => "Falta permiso de Micrófono",
+        })
     }
 }
 
@@ -148,7 +199,7 @@ pub async fn request_microphone_access() -> String {
     "authorized".to_string()
 }
 
-pub fn open_privacy_pane(pane: &str) -> Result<(), String> {
+pub fn open_privacy_pane(pane: &str, lang: ResolvedUiLanguage) -> Result<(), String> {
     let url = match pane {
         "microphone" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
         "accessibility" => {
@@ -163,7 +214,10 @@ pub fn open_privacy_pane(pane: &str) -> Result<(), String> {
     std::process::Command::new("open")
         .arg(url)
         .spawn()
-        .map_err(|e| format!("No se pudo abrir Ajustes del Sistema: {e}"))?;
+        .map_err(|e| match lang {
+            ResolvedUiLanguage::En => format!("Could not open System Settings: {e}"),
+            ResolvedUiLanguage::Es => format!("No se pudo abrir Ajustes del Sistema: {e}"),
+        })?;
     Ok(())
 }
 

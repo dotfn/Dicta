@@ -1,3 +1,4 @@
+use crate::config::ResolvedUiLanguage;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -96,17 +97,24 @@ pub fn list_models_status(models_dir: &Path) -> Vec<ModelStatus> {
         .collect()
 }
 
+pub const DOWNLOAD_CANCELLED_ERR: &str = "DOWNLOAD_CANCELLED";
+
 pub async fn download_model(
     app: AppHandle,
     models_dir: PathBuf,
     model_id: String,
     cancel_flag: Arc<AtomicBool>,
+    lang: ResolvedUiLanguage,
 ) -> Result<PathBuf, String> {
-    let spec = find_spec(&model_id)
-        .ok_or_else(|| format!("Modelo desconocido: {model_id}"))?;
+    let spec = find_spec(&model_id).ok_or_else(|| match lang {
+        ResolvedUiLanguage::En => format!("Unknown model: {model_id}"),
+        ResolvedUiLanguage::Es => format!("Modelo desconocido: {model_id}"),
+    })?;
 
-    fs::create_dir_all(&models_dir)
-        .map_err(|e| format!("No se pudo crear la carpeta de modelos: {e}"))?;
+    fs::create_dir_all(&models_dir).map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not create models directory: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo crear la carpeta de modelos: {e}"),
+    })?;
 
     let final_path = models_dir.join(&spec.filename);
     let part_path = models_dir.join(format!("{}.part", spec.filename));
@@ -114,28 +122,43 @@ pub async fn download_model(
     let client = reqwest::Client::builder()
         .user_agent("dicta/0.1 (macOS Apple Silicon)")
         .build()
-        .map_err(|e| format!("Error iniciando cliente HTTP: {e}"))?;
+        .map_err(|e| match lang {
+            ResolvedUiLanguage::En => format!("Failed to initialize HTTP client: {e}"),
+            ResolvedUiLanguage::Es => format!("Error iniciando cliente HTTP: {e}"),
+        })?;
 
     let response = client
         .get(&spec.url)
         .send()
         .await
-        .map_err(|e| format!("No se pudo conectar para descargar {}: {e}", spec.name))?;
+        .map_err(|e| match lang {
+            ResolvedUiLanguage::En => format!("Could not connect to download {}: {e}", spec.name),
+            ResolvedUiLanguage::Es => {
+                format!("No se pudo conectar para descargar {}: {e}", spec.name)
+            }
+        })?;
 
     if !response.status().is_success() {
-        return Err(format!(
-            "Error HTTP {} al descargar {}",
-            response.status(),
-            spec.name
-        ));
+        return Err(match lang {
+            ResolvedUiLanguage::En => {
+                format!("HTTP {} while downloading {}", response.status(), spec.name)
+            }
+            ResolvedUiLanguage::Es => format!(
+                "Error HTTP {} al descargar {}",
+                response.status(),
+                spec.name
+            ),
+        });
     }
 
     let total_bytes = response
         .content_length()
         .unwrap_or(spec.size_mb * 1024 * 1024);
 
-    let mut file = fs::File::create(&part_path)
-        .map_err(|e| format!("No se pudo crear archivo temporal: {e}"))?;
+    let mut file = fs::File::create(&part_path).map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not create temporary file: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo crear archivo temporal: {e}"),
+    })?;
 
     let mut stream = response.bytes_stream();
     let mut downloaded: u64 = 0;
@@ -152,20 +175,29 @@ pub async fn download_model(
                     total_bytes,
                     percent: 0.0,
                     status: "cancelled".to_string(),
-                    message: Some("Descarga cancelada".to_string()),
+                    message: Some(match lang {
+                        ResolvedUiLanguage::En => "Download cancelled".to_string(),
+                        ResolvedUiLanguage::Es => "Descarga cancelada".to_string(),
+                    }),
                 },
             );
-            return Err("Descarga cancelada por el usuario".to_string());
+            return Err(DOWNLOAD_CANCELLED_ERR.to_string());
         }
 
         let chunk = chunk_res.map_err(|e| {
             let _ = fs::remove_file(&part_path);
-            format!("Error leyendo flujo de descarga: {e}")
+            match lang {
+                ResolvedUiLanguage::En => format!("Error reading download stream: {e}"),
+                ResolvedUiLanguage::Es => format!("Error leyendo flujo de descarga: {e}"),
+            }
         })?;
 
         file.write_all(&chunk).map_err(|e| {
             let _ = fs::remove_file(&part_path);
-            format!("Error escribiendo modelo en disco: {e}")
+            match lang {
+                ResolvedUiLanguage::En => format!("Error writing model to disk: {e}"),
+                ResolvedUiLanguage::Es => format!("Error escribiendo modelo en disco: {e}"),
+            }
         })?;
 
         downloaded += chunk.len() as u64;
@@ -192,12 +224,16 @@ pub async fn download_model(
         }
     }
 
-    file.flush()
-        .map_err(|e| format!("Error finalizando escritura: {e}"))?;
+    file.flush().map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Error finishing write: {e}"),
+        ResolvedUiLanguage::Es => format!("Error finalizando escritura: {e}"),
+    })?;
     drop(file);
 
-    fs::rename(&part_path, &final_path)
-        .map_err(|e| format!("No se pudo mover el modelo descargado: {e}"))?;
+    fs::rename(&part_path, &final_path).map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not move downloaded model: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo mover el modelo descargado: {e}"),
+    })?;
 
     let _ = app.emit(
         "model-download-progress",
@@ -207,7 +243,10 @@ pub async fn download_model(
             total_bytes: downloaded,
             percent: 100.0,
             status: "completed".to_string(),
-            message: Some("Modelo listo".to_string()),
+            message: Some(match lang {
+                ResolvedUiLanguage::En => "Model ready".to_string(),
+                ResolvedUiLanguage::Es => "Modelo listo".to_string(),
+            }),
         },
     );
 

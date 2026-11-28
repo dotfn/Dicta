@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { api, isTauriRuntime } from "./api";
+import {
+  applyDocumentLang,
+  getBrowserPreferredLanguages,
+  resolveLanguageFromTags,
+  resolveUiLanguage,
+} from "./i18n";
 import { OnboardingView } from "./components/OnboardingView";
 import { SettingsView } from "./components/SettingsView";
 import type {
@@ -13,6 +19,7 @@ import type {
   PermissionsStatus,
   PipelinePhase,
   PipelineStateEvent,
+  SystemLocaleInfo,
   ThemePreference,
 } from "./types";
 
@@ -56,6 +63,13 @@ function applyThemePreference(pref: ThemePreference) {
 
 export function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [systemLocale, setSystemLocale] = useState<SystemLocaleInfo>(() => {
+    const fallbackTags = getBrowserPreferredLanguages();
+    return {
+      preferred_languages: fallbackTags,
+      resolved: resolveLanguageFromTags(fallbackTags),
+    };
+  });
   const [phase, setPhase] = useState<PipelinePhase>("idle");
   const [theme, setTheme] = useState<ThemePreference>(readInitialTheme);
   const [permissions, setPermissions] = useState<PermissionsStatus>({
@@ -74,6 +88,19 @@ export function App() {
   const [downloadProgress, setDownloadProgress] =
     useState<DownloadProgressEvent | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+
+  const resolvedLang = useMemo(
+    () =>
+      resolveUiLanguage(
+        config?.ui_language ?? "system",
+        systemLocale.preferred_languages,
+      ),
+    [config?.ui_language, systemLocale.preferred_languages],
+  );
+
+  useEffect(() => {
+    applyDocumentLang(resolvedLang);
+  }, [resolvedLang]);
 
   const handleThemeChange = useCallback((next: ThemePreference) => {
     setTheme(next);
@@ -128,14 +155,16 @@ export function App() {
   useEffect(() => {
     Promise.all([
       api.getConfig(),
+      api.getSystemLocale(),
       api.getPermissions(),
       api.listModels(),
       api.getOllamaStatus(),
       api.getHistory(),
       api.getPipelineState(),
     ])
-      .then(([cfg, perms, mods, ol, hist, pipe]) => {
+      .then(([cfg, locale, perms, mods, ol, hist, pipe]) => {
         setConfig(cfg);
+        setSystemLocale(locale);
         setPermissions(perms);
         setModels(mods);
         setOllama(ol);
@@ -229,7 +258,11 @@ export function App() {
       setConfig(updated);
     } catch (err) {
       const msg = String(err);
-      if (!msg.includes("cancelada")) {
+      if (
+        !msg.includes("DOWNLOAD_CANCELLED") &&
+        !msg.includes("cancelada") &&
+        !msg.includes("cancelled")
+      ) {
         setBannerError(msg);
       }
       setDownloadProgress(null);
@@ -262,6 +295,7 @@ export function App() {
     return (
       <OnboardingView
         config={config}
+        lang={resolvedLang}
         permissions={permissions}
         models={models}
         downloadProgress={downloadProgress}
@@ -281,6 +315,8 @@ export function App() {
   return (
     <SettingsView
       config={config}
+      lang={resolvedLang}
+      systemResolvedLang={systemLocale.resolved}
       phase={phase}
       theme={theme}
       permissions={permissions}

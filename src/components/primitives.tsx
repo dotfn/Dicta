@@ -80,7 +80,7 @@ interface SectionProps {
   children: React.ReactNode;
 }
 
-/** Lista agrupada al estilo de Ajustes del Sistema de macOS y Lumus Control. */
+/** Grouped settings list matching macOS System Settings and Lumus Control. */
 export const Section: React.FC<SectionProps> = ({
   title,
   action,
@@ -142,7 +142,7 @@ export const Row: React.FC<RowProps> = ({
   </div>
 );
 
-/** Mosaico de color fijo al estilo de Ajustes del Sistema / Lumus Control. */
+/** Fixed-hue icon tile matching macOS System Settings / Lumus Control. */
 export const IconTile: React.FC<{
   color: string;
   children: React.ReactNode;
@@ -159,16 +159,17 @@ export const IconTile: React.FC<{
 interface DictaTileProps {
   phase: PipelinePhase;
   ready: boolean;
-  size?: "sm" | "lg";
+  size?: "sm" | "md" | "lg";
 }
 
-/** Gesto propio de dicta: mosaico de estado del motor de dictado. */
+/** Brand gesture: dictation engine status tile. */
 export const DictaTile: React.FC<DictaTileProps> = ({
   phase,
   ready,
-  size = "lg",
+  size = "md",
 }) => {
-  const iconSize = size === "lg" ? 26 : 13;
+  const iconSize = size === "lg" ? 26 : size === "md" ? 20 : 13;
+  const strokeWidth = size === "lg" ? 1.85 : size === "md" ? 2 : 2.25;
   const tone =
     phase === "recording"
       ? "is-recording"
@@ -189,12 +190,19 @@ export const DictaTile: React.FC<DictaTileProps> = ({
           ? AlertTriangle
           : Mic;
 
+  const sizeClass =
+    size === "lg"
+      ? "mac-dicta-tile--lg"
+      : size === "md"
+        ? "mac-dicta-tile--md"
+        : "";
+
   return (
     <span
-      className={`mac-dicta-tile ${size === "lg" ? "mac-dicta-tile--lg" : ""} ${tone}`}
+      className={`mac-dicta-tile ${sizeClass} ${tone}`}
       aria-hidden="true"
     >
-      <Icon size={iconSize} strokeWidth={size === "lg" ? 1.85 : 2.25} />
+      <Icon size={iconSize} strokeWidth={strokeWidth} />
     </span>
   );
 };

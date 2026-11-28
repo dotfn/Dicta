@@ -2,15 +2,37 @@ import { useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { AlertTriangle, Check, Sparkles } from "lucide-react";
 import { api, isTauriRuntime } from "../api";
-import type { PipelinePhase, PipelineStateEvent } from "../types";
+import {
+  applyDocumentLang,
+  getBrowserPreferredLanguages,
+  getTranslations,
+  readForcedLangFromUrl,
+  resolveLanguageFromTags,
+} from "../i18n";
+import type {
+  PipelinePhase,
+  PipelineStateEvent,
+  ResolvedUiLanguage,
+} from "../types";
 
 // 9 balanced waveform bars (Wispr Flow style)
 const BAR_WEIGHTS = [0.34, 0.58, 0.84, 1.0, 0.92, 1.0, 0.8, 0.54, 0.34];
 
+function defaultHudLang(): ResolvedUiLanguage {
+  return (
+    readForcedLangFromUrl() ??
+    resolveLanguageFromTags(getBrowserPreferredLanguages())
+  );
+}
+
 function previewFromQuery(): { state: PipelineStateEvent; level: number } | null {
   if (typeof window === "undefined") return null;
-  const preview = new URLSearchParams(window.location.search).get("preview");
+  const params = new URLSearchParams(window.location.search);
+  const preview = params.get("preview");
   if (!preview) return null;
+
+  const lang = defaultHudLang();
+  const cap = lang === "es" ? "⌥ Der" : "⌥ R";
 
   if (preview === "minimal_bar") {
     return {
@@ -18,11 +40,13 @@ function previewFromQuery(): { state: PipelineStateEvent; level: number } | null
       state: {
         phase: "idle",
         message: null,
+        message_code: null,
         preview: null,
         duration_ms: null,
         cleanup_source: null,
-        hotkey_cap: "⌥ Der",
+        hotkey_cap: cap,
         hud_idle_mode: "minimal_bar",
+        ui_language: lang,
       },
     };
   }
@@ -36,21 +60,24 @@ function previewFromQuery(): { state: PipelineStateEvent; level: number } | null
   ];
   if (validPhases.includes(preview as PipelinePhase)) {
     const phase = preview as PipelinePhase;
+    const errorCode = params.get("code");
     return {
       level: phase === "recording" ? 0.78 : 0,
       state: {
         phase,
-        message:
+        message: null,
+        message_code:
           phase === "done"
-            ? "Pegado · 280 ms"
+            ? "pasted"
             : phase === "error"
-              ? "Falta modelo Whisper"
+              ? (errorCode ?? "mic_permission_required")
               : null,
         preview: null,
-        duration_ms: null,
+        duration_ms: phase === "done" ? 280 : null,
         cleanup_source: null,
-        hotkey_cap: "⌥ Der",
+        hotkey_cap: cap,
         hud_idle_mode: "hidden",
+        ui_language: lang,
       },
     };
   }
@@ -59,19 +86,30 @@ function previewFromQuery(): { state: PipelineStateEvent; level: number } | null
 
 export function HudPill() {
   const initialPreview = useMemo(() => previewFromQuery(), []);
+  const fallbackLang = useMemo(() => defaultHudLang(), []);
 
   const [state, setState] = useState<PipelineStateEvent>(
     initialPreview?.state ?? {
       phase: "idle",
       message: null,
+      message_code: null,
       preview: null,
       duration_ms: null,
       cleanup_source: null,
-      hotkey_cap: "⌥ Der",
+      hotkey_cap: fallbackLang === "es" ? "⌥ Der" : "⌥ R",
       hud_idle_mode: "hidden",
+      ui_language: fallbackLang,
     },
   );
   const [level, setLevel] = useState<number>(initialPreview?.level ?? 0);
+
+  const lang: ResolvedUiLanguage =
+    readForcedLangFromUrl() ?? state.ui_language ?? fallbackLang;
+  const t = getTranslations(lang);
+
+  useEffect(() => {
+    applyDocumentLang(lang);
+  }, [lang]);
 
   useEffect(() => {
     if (initialPreview || !isTauriRuntime()) return;
@@ -106,6 +144,34 @@ export function HudPill() {
     });
   }, [level]);
 
+  const doneLabel = useMemo(() => {
+    if (state.message_code === "pasted") {
+      return typeof state.duration_ms === "number"
+        ? t.hud.pastedMs(state.duration_ms)
+        : t.hud.pasted;
+    }
+    if (state.message_code === "copied") {
+      return t.hud.copied;
+    }
+    if (state.message_code === "copied_no_accessibility") {
+      return t.hud.copiedNoAccessibility;
+    }
+    return state.message ?? t.hud.pasted;
+  }, [state.duration_ms, state.message, state.message_code, t.hud]);
+
+  const errorLabel = useMemo(() => {
+    if (state.message_code === "mic_permission_required") {
+      return t.hud.micPermissionRequired;
+    }
+    if (state.message_code === "model_missing") {
+      return t.hud.modelMissing;
+    }
+    if (state.message_code === "stt_timeout") {
+      return t.hud.sttTimeout;
+    }
+    return state.message ?? t.hud.errorFallback;
+  }, [state.message, state.message_code, t.hud]);
+
   const isHiddenIdle =
     state.phase === "idle" && state.hud_idle_mode === "hidden";
   const isMinimalIdle =
@@ -121,7 +187,7 @@ export function HudPill() {
       {isHiddenIdle ? null : isMinimalIdle ? (
         <div
           className="hud-minimal-bar"
-          aria-label={`dicta listo (${state.hotkey_cap})`}
+          aria-label={t.hud.minimalBarAria(state.hotkey_cap)}
         />
       ) : (
         <div className={`hud-pill phase-${state.phase}`}>
@@ -137,7 +203,7 @@ export function HudPill() {
                   />
                 ))}
               </div>
-              <span className="hud-label">Escuchando</span>
+              <span className="hud-label">{t.hud.listening}</span>
             </>
           )}
 
@@ -148,7 +214,7 @@ export function HudPill() {
                 <span />
                 <span />
               </div>
-              <span className="hud-label">Transcribiendo</span>
+              <span className="hud-label">{t.hud.transcribing}</span>
             </>
           )}
 
@@ -160,7 +226,7 @@ export function HudPill() {
                 strokeWidth={2.2}
                 aria-hidden="true"
               />
-              <span className="hud-label">Puliendo</span>
+              <span className="hud-label">{t.hud.cleaning}</span>
             </>
           )}
 
@@ -169,9 +235,7 @@ export function HudPill() {
               <span className="hud-check" aria-hidden="true">
                 <Check size={11} strokeWidth={3} />
               </span>
-              <span className="hud-label hud-label--done">
-                {state.message ?? "Pegado"}
-              </span>
+              <span className="hud-label hud-label--done">{doneLabel}</span>
             </>
           )}
 
@@ -183,9 +247,7 @@ export function HudPill() {
                 strokeWidth={2.2}
                 aria-hidden="true"
               />
-              <span className="hud-label hud-label--err">
-                {state.message ?? "Error en dictado"}
-              </span>
+              <span className="hud-label hud-label--err">{errorLabel}</span>
             </>
           )}
         </div>

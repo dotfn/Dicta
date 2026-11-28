@@ -1,4 +1,4 @@
-use crate::config::CleanupIntensity;
+use crate::config::{CleanupIntensity, ResolvedUiLanguage};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -137,6 +137,7 @@ pub async fn clean_transcript(
     intensity: CleanupIntensity,
     ollama_url: &str,
     ollama_model: &str,
+    lang: ResolvedUiLanguage,
 ) -> CleanupResult {
     let started = Instant::now();
     let trimmed = raw.trim();
@@ -158,7 +159,10 @@ pub async fn clean_transcript(
             text: deterministic,
             source: CleanupSource::Deterministic,
             elapsed_ms: started.elapsed().as_millis() as u64,
-            note: Some("Frase corta: limpieza local instantánea".to_string()),
+            note: Some(match lang {
+                ResolvedUiLanguage::En => "Short phrase: instant local cleanup".to_string(),
+                ResolvedUiLanguage::Es => "Frase corta: limpieza local instantánea".to_string(),
+            }),
         };
     }
 
@@ -169,9 +173,14 @@ pub async fn clean_transcript(
             text: deterministic,
             source: CleanupSource::OllamaUnavailableFallback,
             elapsed_ms: started.elapsed().as_millis() as u64,
-            note: Some(
-                "Ollama no está activo: se aplicó limpieza determinista ES/EN".to_string(),
-            ),
+            note: Some(match lang {
+                ResolvedUiLanguage::En => {
+                    "Ollama is offline: applied built-in ES/EN cleanup".to_string()
+                }
+                ResolvedUiLanguage::Es => {
+                    "Ollama no está activo: se aplicó limpieza determinista ES/EN".to_string()
+                }
+            }),
         };
     }
 
@@ -187,7 +196,7 @@ pub async fn clean_transcript(
         ollama_model.to_string()
     };
 
-    match call_ollama_cleanup(&status.url, &chosen_model, trimmed, intensity).await {
+    match call_ollama_cleanup(&status.url, &chosen_model, trimmed, intensity, lang).await {
         Ok(candidate) => {
             let cleaned_candidate =
                 normalize_sentence_spacing(&strip_wrapper_quotes(candidate.trim()));
@@ -196,15 +205,23 @@ pub async fn clean_transcript(
                     text: cleaned_candidate,
                     source: CleanupSource::Ollama,
                     elapsed_ms: started.elapsed().as_millis() as u64,
-                    note: Some(format!("Pulido con Ollama ({chosen_model})")),
+                    note: Some(match lang {
+                        ResolvedUiLanguage::En => format!("Cleaned with Ollama ({chosen_model})"),
+                        ResolvedUiLanguage::Es => format!("Pulido con Ollama ({chosen_model})"),
+                    }),
                 },
                 Err(reason) => CleanupResult {
                     text: normalize_sentence_spacing(trimmed),
                     source: CleanupSource::DriftFallback,
                     elapsed_ms: started.elapsed().as_millis() as u64,
-                    note: Some(format!(
-                        "Se pegó el texto original porque el modelo se desvió ({reason})"
-                    )),
+                    note: Some(match lang {
+                        ResolvedUiLanguage::En => {
+                            format!("Kept original text due to model drift ({reason})")
+                        }
+                        ResolvedUiLanguage::Es => format!(
+                            "Se pegó el texto original porque el modelo se desvió ({reason})"
+                        ),
+                    }),
                 },
             }
         }
@@ -212,7 +229,10 @@ pub async fn clean_transcript(
             text: deterministic,
             source: CleanupSource::OllamaUnavailableFallback,
             elapsed_ms: started.elapsed().as_millis() as u64,
-            note: Some(format!("Fallback local: {err}")),
+            note: Some(match lang {
+                ResolvedUiLanguage::En => format!("Local fallback: {err}"),
+                ResolvedUiLanguage::Es => format!("Fallback local: {err}"),
+            }),
         },
     }
 }
@@ -222,11 +242,15 @@ async fn call_ollama_cleanup(
     model: &str,
     raw: &str,
     intensity: CleanupIntensity,
+    lang: ResolvedUiLanguage,
 ) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|e| format!("Error cliente HTTP: {e}"))?;
+        .map_err(|e| match lang {
+            ResolvedUiLanguage::En => format!("HTTP client error: {e}"),
+            ResolvedUiLanguage::Es => format!("Error cliente HTTP: {e}"),
+        })?;
 
     let system_prompt = match intensity {
         CleanupIntensity::Light => {
@@ -278,16 +302,22 @@ async fn call_ollama_cleanup(
         .json(&payload)
         .send()
         .await
-        .map_err(|e| format!("Error llamando a Ollama: {e}"))?;
+        .map_err(|e| match lang {
+            ResolvedUiLanguage::En => format!("Failed to reach Ollama: {e}"),
+            ResolvedUiLanguage::Es => format!("Error llamando a Ollama: {e}"),
+        })?;
 
     if !resp.status().is_success() {
-        return Err(format!("Ollama respondió HTTP {}", resp.status()));
+        return Err(match lang {
+            ResolvedUiLanguage::En => format!("Ollama returned HTTP {}", resp.status()),
+            ResolvedUiLanguage::Es => format!("Ollama respondió HTTP {}", resp.status()),
+        });
     }
 
-    let parsed: OllamaChatResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("Respuesta inválida de Ollama: {e}"))?;
+    let parsed: OllamaChatResponse = resp.json().await.map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Invalid Ollama response: {e}"),
+        ResolvedUiLanguage::Es => format!("Respuesta inválida de Ollama: {e}"),
+    })?;
 
     let content = parsed.message.map(|m| m.content).unwrap_or_default();
 

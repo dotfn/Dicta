@@ -4,9 +4,9 @@ pub mod macos;
 pub mod models;
 pub mod pipeline;
 
-use crate::config::{AppConfig, CleanupIntensity, HudIdleMode, TriggerMode};
+use crate::config::{AppConfig, CleanupIntensity, HudIdleMode, ResolvedUiLanguage, TriggerMode};
 use crate::hotkey::{GlobalHotkeyManager, HotkeyEvent};
-use crate::macos::PermissionsStatus;
+use crate::macos::{PermissionsStatus, SystemLocaleInfo};
 use crate::models::ModelStatus;
 use crate::pipeline::capture::{evaluate_speech_gate, AudioCapturer, SpeechGateDecision};
 use crate::pipeline::cleanup::{
@@ -135,8 +135,9 @@ impl PipelineStateTracker {
 pub(crate) fn preflight_microphone_for_recording(
     tracker: &PipelineStateTracker,
     mic_status: &str,
+    lang: ResolvedUiLanguage,
 ) -> Result<(), (&'static str, Option<u64>)> {
-    if let Some(msg) = macos::microphone_missing_message(mic_status) {
+    if let Some(msg) = macos::microphone_missing_message_for(mic_status, lang) {
         let gen = tracker.try_enter_preflight_error();
         return Err((msg, gen));
     }
@@ -170,7 +171,7 @@ impl Drop for ProcessingGuard {
             st.current_phase(),
             PipelinePhase::Recording | PipelinePhase::Transcribing | PipelinePhase::Cleaning
         ) {
-            st.set_phase(&self.app, PipelinePhase::Idle, None, None, None, None);
+            st.set_phase(&self.app, PipelinePhase::Idle, None, None, None, None, None);
         }
     }
 }
@@ -194,21 +195,37 @@ impl AppState {
         self.config.read().map(|g| g.clone()).unwrap_or_default()
     }
 
+    pub fn resolved_ui_language(&self) -> ResolvedUiLanguage {
+        let cfg = self.snapshot_config();
+        cfg.ui_language.resolve(&macos::preferred_languages())
+    }
+
     pub fn current_phase(&self) -> PipelinePhase {
         self.tracker.current_phase()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn set_phase(
         &self,
         app: &AppHandle,
         phase: PipelinePhase,
         message: Option<String>,
+        message_code: Option<String>,
         preview: Option<String>,
         duration_ms: Option<u64>,
         cleanup_source: Option<CleanupSource>,
     ) -> u64 {
         let gen = self.tracker.transition(phase);
-        self.broadcast_phase(app, phase, message, preview, duration_ms, cleanup_source, false);
+        self.broadcast_phase(
+            app,
+            phase,
+            message,
+            message_code,
+            preview,
+            duration_ms,
+            cleanup_source,
+            false,
+        );
         gen
     }
 
@@ -216,7 +233,7 @@ impl AppState {
     /// (used for silence/short-tap aborts so the HUD never lingers or flashes).
     pub fn abort_to_idle(&self, app: &AppHandle) {
         let _ = self.tracker.transition(PipelinePhase::Idle);
-        self.broadcast_phase(app, PipelinePhase::Idle, None, None, None, None, true);
+        self.broadcast_phase(app, PipelinePhase::Idle, None, None, None, None, None, true);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -225,20 +242,24 @@ impl AppState {
         app: &AppHandle,
         phase: PipelinePhase,
         message: Option<String>,
+        message_code: Option<String>,
         preview: Option<String>,
         duration_ms: Option<u64>,
         cleanup_source: Option<CleanupSource>,
         immediate_hide: bool,
     ) {
         let cfg = self.snapshot_config();
+        let ui_language = cfg.ui_language.resolve(&macos::preferred_languages());
         let payload = PipelineStateEvent {
             phase,
             message,
+            message_code,
             preview,
             duration_ms,
             cleanup_source,
-            hotkey_cap: cfg.hotkey.short_cap().to_string(),
+            hotkey_cap: cfg.hotkey.short_cap_for(ui_language).to_string(),
             hud_idle_mode: cfg.hud_idle_mode,
+            ui_language,
         };
         let _ = app.emit("pipeline-state", payload);
         sync_hud_visibility(app, phase, cfg.hud_idle_mode, immediate_hide);
@@ -308,18 +329,20 @@ fn sync_hud_visibility(
 fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     let cfg = state.snapshot_config();
+    let ui_lang = state.resolved_ui_language();
 
     // Check Microphone authorization first so pressing the global hotkey without Mic access
     // ALWAYS shows clear HUD feedback instead of failing silently or recording all-zero silence.
     let mic_status = macos::microphone_authorization_status();
     if let Err((msg, maybe_gen)) =
-        preflight_microphone_for_recording(&state.tracker, &mic_status)
+        preflight_microphone_for_recording(&state.tracker, &mic_status, ui_lang)
     {
         if let Some(gen) = maybe_gen {
             state.broadcast_phase(
                 app,
                 PipelinePhase::Error,
                 Some(msg.to_string()),
+                Some("mic_permission_required".to_string()),
                 None,
                 None,
                 None,
@@ -341,11 +364,17 @@ fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String
 
     let model_path = cfg.resolved_model_path(&state.models_dir);
     if !model_path.exists() {
-        let msg = "Descarga un modelo Whisper en Ajustes antes de dictar".to_string();
+        let msg = match ui_lang {
+            ResolvedUiLanguage::En => "Download a Whisper model in Settings first".to_string(),
+            ResolvedUiLanguage::Es => {
+                "Descarga un modelo Whisper en Ajustes antes de dictar".to_string()
+            }
+        };
         let gen = state.set_phase(
             app,
             PipelinePhase::Error,
             Some(msg.clone()),
+            Some("model_missing".to_string()),
             None,
             None,
             None,
@@ -354,7 +383,7 @@ fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String
         return Err(msg);
     }
 
-    match state.capturer.start() {
+    match state.capturer.start(ui_lang) {
         Ok(device_name) => {
             // Re-check after CoreAudio stream warmup: if the user already released the push-to-talk
             // key during warmup, cancel immediately so recording can NEVER get stuck on a quick tap.
@@ -367,10 +396,15 @@ fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String
                 return Ok(());
             }
 
+            let listening_msg = match ui_lang {
+                ResolvedUiLanguage::En => format!("Listening ({device_name})"),
+                ResolvedUiLanguage::Es => format!("Escuchando ({device_name})"),
+            };
             state.set_phase(
                 app,
                 PipelinePhase::Recording,
-                Some(format!("Escuchando ({device_name})")),
+                Some(listening_msg),
+                None,
                 None,
                 None,
                 None,
@@ -383,6 +417,7 @@ fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String
                 app,
                 PipelinePhase::Error,
                 Some(err.clone()),
+                None,
                 None,
                 None,
                 None,
@@ -399,13 +434,15 @@ fn finish_recording_and_process(app: AppHandle) {
         return;
     }
 
-    let captured = match state.capturer.stop() {
+    let ui_lang = state.resolved_ui_language();
+    let captured = match state.capturer.stop(ui_lang) {
         Ok(audio) => audio,
         Err(err) => {
             let gen = state.set_phase(
                 &app,
                 PipelinePhase::Error,
                 Some(err),
+                None,
                 None,
                 None,
                 None,
@@ -432,7 +469,11 @@ fn finish_recording_and_process(app: AppHandle) {
     state.set_phase(
         &app,
         PipelinePhase::Transcribing,
-        Some("Transcribiendo con Metal Whisper…".to_string()),
+        Some(match ui_lang {
+            ResolvedUiLanguage::En => "Transcribing…".to_string(),
+            ResolvedUiLanguage::Es => "Transcribiendo…".to_string(),
+        }),
+        None,
         None,
         Some(captured.duration_ms),
         None,
@@ -449,7 +490,7 @@ fn finish_recording_and_process(app: AppHandle) {
         let stt_join = tokio::time::timeout(
             STT_TIMEOUT,
             tauri::async_runtime::spawn_blocking(move || {
-                whisper.transcribe(&model_path, &samples, stt_language)
+                whisper.transcribe(&model_path, &samples, stt_language, ui_lang)
             }),
         )
         .await;
@@ -458,31 +499,35 @@ fn finish_recording_and_process(app: AppHandle) {
             Ok(Ok(Ok(res))) => res,
             Ok(Ok(Err(err))) => {
                 let st = app.state::<AppState>();
-                let gen = st.set_phase(&app, PipelinePhase::Error, Some(err), None, None, None);
+                let gen =
+                    st.set_phase(&app, PipelinePhase::Error, Some(err), None, None, None, None);
                 guard.disarm();
                 schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3200));
                 return;
             }
             Ok(Err(join_err)) => {
                 let st = app.state::<AppState>();
-                let gen = st.set_phase(
-                    &app,
-                    PipelinePhase::Error,
-                    Some(format!("Error interno STT: {join_err}")),
-                    None,
-                    None,
-                    None,
-                );
+                let msg = match ui_lang {
+                    ResolvedUiLanguage::En => format!("Internal STT error: {join_err}"),
+                    ResolvedUiLanguage::Es => format!("Error interno STT: {join_err}"),
+                };
+                let gen =
+                    st.set_phase(&app, PipelinePhase::Error, Some(msg), None, None, None, None);
                 guard.disarm();
                 schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3000));
                 return;
             }
             Err(_elapsed) => {
                 let st = app.state::<AppState>();
+                let msg = match ui_lang {
+                    ResolvedUiLanguage::En => "Transcription timed out".to_string(),
+                    ResolvedUiLanguage::Es => "Tiempo de espera agotado al transcribir".to_string(),
+                };
                 let gen = st.set_phase(
                     &app,
                     PipelinePhase::Error,
-                    Some("Tiempo de espera agotado al transcribir".to_string()),
+                    Some(msg),
+                    Some("stt_timeout".to_string()),
                     None,
                     None,
                     None,
@@ -508,7 +553,11 @@ fn finish_recording_and_process(app: AppHandle) {
             st.set_phase(
                 &app,
                 PipelinePhase::Cleaning,
-                Some("Puliendo texto…".to_string()),
+                Some(match ui_lang {
+                    ResolvedUiLanguage::En => "Cleaning…".to_string(),
+                    ResolvedUiLanguage::Es => "Limpiando…".to_string(),
+                }),
+                None,
                 Some(sanitized_stt.clone()),
                 None,
                 None,
@@ -521,6 +570,7 @@ fn finish_recording_and_process(app: AppHandle) {
             cfg.cleanup_intensity,
             &cfg.ollama_url,
             &cfg.ollama_model,
+            ui_lang,
         )
         .await;
 
@@ -559,35 +609,49 @@ fn finish_recording_and_process(app: AppHandle) {
                     same_app,
                     &text_to_inject,
                 );
-            let res = inject_text(&text_to_inject, auto_paste, prepend_space);
+            let res = inject_text(&text_to_inject, auto_paste, prepend_space, ui_lang);
             (res, frontmost_pid)
         })
         .await;
 
-        let (inject_outcome, inject_ms, inject_note, frontmost_pid) = match inject_res {
-            Ok((Ok(res), pid)) => (res.outcome, res.elapsed_ms, res.note, pid),
-            Ok((Err(err), _)) => {
-                let st = app.state::<AppState>();
-                let gen = st.set_phase(&app, PipelinePhase::Error, Some(err), None, None, None);
-                guard.disarm();
-                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3200));
-                return;
-            }
-            Err(join_err) => {
-                let st = app.state::<AppState>();
-                let gen = st.set_phase(
-                    &app,
-                    PipelinePhase::Error,
-                    Some(format!("Error al inyectar texto: {join_err}")),
-                    None,
-                    None,
-                    None,
-                );
-                guard.disarm();
-                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3000));
-                return;
-            }
-        };
+        let (inject_outcome, inject_ms, inject_note, inject_note_code, frontmost_pid) =
+            match inject_res {
+                Ok((Ok(res), pid)) => (res.outcome, res.elapsed_ms, res.note, res.note_code, pid),
+                Ok((Err(err), _)) => {
+                    let st = app.state::<AppState>();
+                    let gen = st.set_phase(
+                        &app,
+                        PipelinePhase::Error,
+                        Some(err),
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                    guard.disarm();
+                    schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3200));
+                    return;
+                }
+                Err(join_err) => {
+                    let st = app.state::<AppState>();
+                    let msg = match ui_lang {
+                        ResolvedUiLanguage::En => format!("Failed to paste text: {join_err}"),
+                        ResolvedUiLanguage::Es => format!("Error al inyectar texto: {join_err}"),
+                    };
+                    let gen = st.set_phase(
+                        &app,
+                        PipelinePhase::Error,
+                        Some(msg),
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                    guard.disarm();
+                    schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3000));
+                    return;
+                }
+            };
 
         let st = app.state::<AppState>();
         if inject_outcome == InjectOutcome::Pasted {
@@ -601,6 +665,7 @@ fn finish_recording_and_process(app: AppHandle) {
         }
 
         let total_ms = pipeline_start.elapsed().as_millis() as u64;
+        let process_ms = stt.elapsed_ms + cleaned.elapsed_ms;
         let record = DictationRecord {
             id: Uuid::new_v4().to_string(),
             timestamp: Utc::now().to_rfc3339(),
@@ -619,23 +684,33 @@ fn finish_recording_and_process(app: AppHandle) {
 
         st.push_history(&app, record);
 
-        let done_msg = match inject_outcome {
-            InjectOutcome::Pasted => Some(format!(
-                "Pegado · {} ms",
-                stt.elapsed_ms + cleaned.elapsed_ms
-            )),
-            InjectOutcome::CopiedOnly => {
-                inject_note.or_else(|| Some("Copiado al portapapeles".to_string()))
-            }
-            InjectOutcome::Empty => None,
+        let (done_msg, done_code) = match inject_outcome {
+            InjectOutcome::Pasted => (
+                Some(match ui_lang {
+                    ResolvedUiLanguage::En => format!("Pasted · {process_ms} ms"),
+                    ResolvedUiLanguage::Es => format!("Pegado · {process_ms} ms"),
+                }),
+                Some("pasted".to_string()),
+            ),
+            InjectOutcome::CopiedOnly => (
+                inject_note.or_else(|| {
+                    Some(match ui_lang {
+                        ResolvedUiLanguage::En => "Copied to clipboard".to_string(),
+                        ResolvedUiLanguage::Es => "Copiado al portapapeles".to_string(),
+                    })
+                }),
+                inject_note_code.map(str::to_string).or_else(|| Some("copied".to_string())),
+            ),
+            InjectOutcome::Empty => (None, None),
         };
 
         let gen = st.set_phase(
             &app,
             PipelinePhase::Done,
             done_msg,
+            done_code,
             Some(cleaned.text),
-            Some(total_ms),
+            Some(process_ms),
             Some(cleaned.source),
         );
         guard.disarm();
@@ -666,7 +741,7 @@ fn schedule_reset_to_idle(app: AppHandle, expected_gen: u64, delay: Duration) {
         tokio::time::sleep(delay).await;
         let st = app.state::<AppState>();
         if st.tracker.reset_to_idle_if_generation(expected_gen) {
-            st.broadcast_phase(&app, PipelinePhase::Idle, None, None, None, None, false);
+            st.broadcast_phase(&app, PipelinePhase::Idle, None, None, None, None, None, false);
         }
     });
 }
@@ -711,14 +786,18 @@ fn get_config(state: State<'_, AppState>) -> AppConfig {
 }
 
 #[tauri::command]
+fn get_system_locale() -> SystemLocaleInfo {
+    macos::system_locale_info()
+}
+
+#[tauri::command]
 fn save_config(
     app: AppHandle,
     state: State<'_, AppState>,
     new_config: AppConfig,
 ) -> Result<AppConfig, String> {
-    let old_model_path = state
-        .snapshot_config()
-        .resolved_model_path(&state.models_dir);
+    let old_cfg = state.snapshot_config();
+    let old_model_path = old_cfg.resolved_model_path(&state.models_dir);
     let new_model_path = new_config.resolved_model_path(&state.models_dir);
 
     new_config.save(&state.config_path)?;
@@ -730,9 +809,12 @@ fn save_config(
         state.whisper.invalidate_cache();
     }
 
-    // Re-broadcast idle HUD mode & hotkey cap immediately and sync window visibility
+    let resolved_lang = new_config.ui_language.resolve(&macos::preferred_languages());
+    refresh_tray_menu(&app, resolved_lang);
+
+    // Re-broadcast idle HUD mode, hotkey cap & UI language immediately and sync window visibility
     let phase = state.current_phase();
-    state.broadcast_phase(&app, phase, None, None, None, None, false);
+    state.broadcast_phase(&app, phase, None, None, None, None, None, false);
 
     Ok(new_config)
 }
@@ -740,14 +822,17 @@ fn save_config(
 #[tauri::command]
 fn get_pipeline_state(state: State<'_, AppState>) -> PipelineStateEvent {
     let cfg = state.snapshot_config();
+    let ui_language = cfg.ui_language.resolve(&macos::preferred_languages());
     PipelineStateEvent {
         phase: state.current_phase(),
         message: None,
+        message_code: None,
         preview: None,
         duration_ms: None,
         cleanup_source: None,
-        hotkey_cap: cfg.hotkey.short_cap().to_string(),
+        hotkey_cap: cfg.hotkey.short_cap_for(ui_language).to_string(),
         hud_idle_mode: cfg.hud_idle_mode,
+        ui_language,
     }
 }
 
@@ -784,7 +869,10 @@ async fn download_whisper_model(
     }
 
     let models_dir = state.models_dir.clone();
-    let res = models::download_model(app.clone(), models_dir, model_id.clone(), cancel_flag).await;
+    let ui_lang = state.resolved_ui_language();
+    let res =
+        models::download_model(app.clone(), models_dir, model_id.clone(), cancel_flag, ui_lang)
+            .await;
 
     if let Ok(mut guard) = state.download_cancel.lock() {
         *guard = None;
@@ -847,8 +935,8 @@ async fn request_microphone_probe() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn open_system_settings(pane: String) -> Result<(), String> {
-    macos::open_privacy_pane(&pane)
+fn open_system_settings(state: State<'_, AppState>, pane: String) -> Result<(), String> {
+    macos::open_privacy_pane(&pane, state.resolved_ui_language())
 }
 
 #[tauri::command]
@@ -864,12 +952,14 @@ async fn test_cleanup(
     intensity: Option<CleanupIntensity>,
 ) -> Result<CleanupResult, String> {
     let cfg = state.snapshot_config();
+    let ui_lang = state.resolved_ui_language();
     Ok(clean_transcript(
         &sample_text,
         true,
         intensity.unwrap_or(cfg.cleanup_intensity),
         &cfg.ollama_url,
         &cfg.ollama_model,
+        ui_lang,
     )
     .await)
 }
@@ -891,35 +981,81 @@ fn cancel_dictation(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-fn copy_text_to_clipboard(text: String) -> Result<(), String> {
-    let mut cb = arboard::Clipboard::new()
-        .map_err(|e| format!("No se pudo acceder al portapapeles: {e}"))?;
-    cb.set_text(text)
-        .map_err(|e| format!("No se pudo copiar al portapapeles: {e}"))
+fn copy_text_to_clipboard(state: State<'_, AppState>, text: String) -> Result<(), String> {
+    let ui_lang = state.resolved_ui_language();
+    let mut cb = arboard::Clipboard::new().map_err(|e| match ui_lang {
+        ResolvedUiLanguage::En => format!("Could not access clipboard: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo acceder al portapapeles: {e}"),
+    })?;
+    cb.set_text(text).map_err(|e| match ui_lang {
+        ResolvedUiLanguage::En => format!("Could not copy to clipboard: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo copiar al portapapeles: {e}"),
+    })
 }
 
 // ============================================================================
 // Tray & App Entry
 // ============================================================================
 
-fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let toggle_item =
-        MenuItem::with_id(app, "toggle", "Iniciar / Detener dictado", true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, "settings", "Abrir dicta…", true, None::<&str>)?;
-    let hud_item = MenuItem::with_id(
-        app,
-        "reposition_hud",
-        "Centrar HUD flotante",
-        true,
-        None::<&str>,
-    )?;
-    let sep = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Salir de dicta", true, None::<&str>)?;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrayLabels {
+    toggle: &'static str,
+    open: &'static str,
+    center_hud: &'static str,
+    quit: &'static str,
+    tooltip: &'static str,
+}
 
-    let menu = Menu::with_items(
+fn tray_labels(lang: ResolvedUiLanguage) -> TrayLabels {
+    match lang {
+        ResolvedUiLanguage::En => TrayLabels {
+            toggle: "Start / Stop Dictation",
+            open: "Open dicta…",
+            center_hud: "Center Floating HUD",
+            quit: "Quit dicta",
+            tooltip: "dicta — Local dictation",
+        },
+        ResolvedUiLanguage::Es => TrayLabels {
+            toggle: "Iniciar / Detener dictado",
+            open: "Abrir dicta…",
+            center_hud: "Centrar HUD flotante",
+            quit: "Salir de dicta",
+            tooltip: "dicta — Dictado local",
+        },
+    }
+}
+
+fn build_tray_menu(
+    app: &AppHandle,
+    lang: ResolvedUiLanguage,
+) -> tauri::Result<Menu<tauri::Wry>> {
+    let labels = tray_labels(lang);
+    let toggle_item = MenuItem::with_id(app, "toggle", labels.toggle, true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", labels.open, true, None::<&str>)?;
+    let hud_item =
+        MenuItem::with_id(app, "reposition_hud", labels.center_hud, true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
+
+    Menu::with_items(
         app,
         &[&toggle_item, &settings_item, &hud_item, &sep, &quit_item],
-    )?;
+    )
+}
+
+fn refresh_tray_menu(app: &AppHandle, lang: ResolvedUiLanguage) {
+    let Some(tray) = app.tray_by_id("dicta-tray") else {
+        return;
+    };
+    if let Ok(menu) = build_tray_menu(app, lang) {
+        let _ = tray.set_menu(Some(menu));
+    }
+    let _ = tray.set_tooltip(Some(tray_labels(lang).tooltip));
+}
+
+fn setup_tray(app: &tauri::App, lang: ResolvedUiLanguage) -> Result<(), Box<dyn std::error::Error>> {
+    let menu = build_tray_menu(app.handle(), lang)?;
+    let labels = tray_labels(lang);
 
     let icon_bytes = include_bytes!("../icons/tray-icon.png");
     let tray_image = Image::from_bytes(icon_bytes)?;
@@ -927,7 +1063,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let _tray = TrayIconBuilder::with_id("dicta-tray")
         .icon(tray_image)
         .icon_as_template(true)
-        .tooltip("dicta — Dictado local")
+        .tooltip(labels.tooltip)
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -984,6 +1120,9 @@ pub fn run() {
 
             let loaded_config = AppConfig::load(&config_path);
             let initial_hud_mode = loaded_config.hud_idle_mode;
+            let initial_ui_lang = loaded_config
+                .ui_language
+                .resolve(&macos::preferred_languages());
             let config_arc = Arc::new(RwLock::new(loaded_config));
 
             let handle_for_hotkey = app.handle().clone();
@@ -1030,11 +1169,12 @@ pub fn run() {
                 });
             }
 
-            setup_tray(app)?;
+            setup_tray(app, initial_ui_lang)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
+            get_system_locale,
             save_config,
             get_pipeline_state,
             get_history,
@@ -1131,20 +1271,31 @@ mod tests {
         let tracker = PipelineStateTracker::new();
 
         for status in ["not_determined", "denied", "restricted", "unknown"] {
-            let err = preflight_microphone_for_recording(&tracker, status)
+            let err_es = preflight_microphone_for_recording(&tracker, status, ResolvedUiLanguage::Es)
                 .expect_err("non-authorized microphone status must fail preflight");
-            assert_eq!(err.0, "Falta permiso de Micrófono");
-            let gen = err.1.expect("idle tracker must receive an error generation");
+            assert_eq!(err_es.0, "Falta permiso de Micrófono");
+            let gen = err_es.1.expect("idle tracker must receive an error generation");
             // Pipeline must show Error feedback, NEVER enter Recording
             assert_eq!(tracker.current_phase(), PipelinePhase::Error);
 
             // Reset timer returns cleanly to Idle so the pipeline never stalls
             assert!(tracker.reset_to_idle_if_generation(gen));
             assert_eq!(tracker.current_phase(), PipelinePhase::Idle);
+
+            // English UI gets localized English HUD notice
+            let err_en = preflight_microphone_for_recording(&tracker, status, ResolvedUiLanguage::En)
+                .expect_err("non-authorized microphone status must fail preflight in EN");
+            assert_eq!(err_en.0, "Microphone permission required");
+            let gen_en = err_en.1.expect("idle tracker must receive an error generation");
+            assert!(tracker.reset_to_idle_if_generation(gen_en));
+            assert_eq!(tracker.current_phase(), PipelinePhase::Idle);
         }
 
         // Once authorized, preflight passes and recording starts immediately
-        assert!(preflight_microphone_for_recording(&tracker, "authorized").is_ok());
+        assert!(
+            preflight_microphone_for_recording(&tracker, "authorized", ResolvedUiLanguage::En)
+                .is_ok()
+        );
         assert!(tracker.try_begin_recording());
         assert_eq!(tracker.current_phase(), PipelinePhase::Recording);
     }
@@ -1155,11 +1306,22 @@ mod tests {
         assert!(tracker.try_begin_recording());
         tracker.transition(PipelinePhase::Transcribing);
 
-        let err = preflight_microphone_for_recording(&tracker, "denied")
+        let err = preflight_microphone_for_recording(&tracker, "denied", ResolvedUiLanguage::En)
             .expect_err("denied mic returns error");
-        assert_eq!(err.0, "Falta permiso de Micrófono");
+        assert_eq!(err.0, "Microphone permission required");
         // Must not overwrite active Transcribing phase
         assert_eq!(err.1, None);
         assert_eq!(tracker.current_phase(), PipelinePhase::Transcribing);
+    }
+
+    #[test]
+    fn tray_labels_match_resolved_language() {
+        let en = tray_labels(ResolvedUiLanguage::En);
+        assert_eq!(en.toggle, "Start / Stop Dictation");
+        assert_eq!(en.quit, "Quit dicta");
+
+        let es = tray_labels(ResolvedUiLanguage::Es);
+        assert_eq!(es.toggle, "Iniciar / Detener dictado");
+        assert_eq!(es.quit, "Salir de dicta");
     }
 }

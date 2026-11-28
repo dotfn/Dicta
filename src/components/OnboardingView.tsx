@@ -10,16 +10,20 @@ import {
   X,
 } from "lucide-react";
 import { api, isTauriRuntime } from "../api";
-import { DictaTile, IconTile, Row, Section } from "./primitives";
+import { getTranslations } from "../i18n";
+import { DictaTile, IconTile, Row, Section, Segmented } from "./primitives";
 import type {
   AppConfig,
   DownloadProgressEvent,
   ModelStatus,
   PermissionsStatus,
+  ResolvedUiLanguage,
+  UiLanguage,
 } from "../types";
 
 interface OnboardingViewProps {
   config: AppConfig;
+  lang: ResolvedUiLanguage;
   permissions: PermissionsStatus;
   models: ModelStatus[];
   downloadProgress: DownloadProgressEvent | null;
@@ -37,6 +41,7 @@ const IS_MAC =
 
 export function OnboardingView({
   config,
+  lang,
   permissions,
   models,
   downloadProgress,
@@ -48,6 +53,7 @@ export function OnboardingView({
   onUpdateConfig,
   onComplete,
 }: OnboardingViewProps) {
+  const t = getTranslations(lang);
   const [testDraft, setTestDraft] = useState("");
   const [checkingPerms, setCheckingPerms] = useState(false);
   const [requestingMic, setRequestingMic] = useState(false);
@@ -59,6 +65,7 @@ export function OnboardingView({
     Boolean(config.custom_model_path) || models.some((m) => m.installed);
   const allReady = micReady && axReady && anyModelReady;
   const isDownloading = downloadProgress?.status === "downloading";
+  const hotkeyMeta = t.hotkeys[config.hotkey] ?? t.hotkeys.right_option;
 
   const handleRefreshPerms = async () => {
     setCheckingPerms(true);
@@ -91,7 +98,7 @@ export function OnboardingView({
     if (!isTauriRuntime()) return;
     const selected = await open({
       multiple: false,
-      title: "Seleccionar modelo GGML de Whisper",
+      title: t.models.dialogTitle,
       filters: [{ name: "Whisper GGML", extensions: ["bin", "ggml"] }],
     });
     if (typeof selected === "string" && selected.length > 0) {
@@ -107,31 +114,28 @@ export function OnboardingView({
       className={`mac-app mac-app--onboarding ${trafficLights ? "mac-app--traffic" : ""}`}
     >
       <main className="mac-main">
-        {/* Toda la cabecera superior sirve para arrastrar la ventana en macOS */}
         <header
           className="mac-toolbar mac-toolbar--onboarding"
           data-tauri-drag-region
         >
           <div className="mac-toolbar__titles" data-tauri-drag-region>
-            <div className="mac-toolbar__title" data-tauri-drag-region>
-              Configuración inicial
-            </div>
+            <span className="mac-toolbar__title" data-tauri-drag-region>
+              {t.onboarding.title}
+            </span>
           </div>
-          <div className="mac-toolgroup">
-            <button
-              type="button"
-              className="mac-toolbtn"
-              onClick={handleRefreshPerms}
-              disabled={checkingPerms}
-              aria-label="Verificar permisos"
-              title="Verificar permisos"
-            >
-              <RefreshCw
-                size={15}
-                className={checkingPerms ? "mac-spin" : ""}
-              />
-            </button>
-          </div>
+
+          <Segmented<UiLanguage>
+            value={config.ui_language}
+            label={t.general.uiLanguageAria}
+            options={[
+              { value: "system", label: t.general.system },
+              { value: "en", label: "EN" },
+              { value: "es", label: "ES" },
+            ]}
+            onChange={(ui_language) =>
+              onUpdateConfig({ ...config, ui_language })
+            }
+          />
         </header>
 
         {bannerError && (
@@ -142,28 +146,25 @@ export function OnboardingView({
               className="mac-btn mac-btn--compact"
               onClick={onDismissError}
             >
-              Cerrar
+              {t.common.dismiss}
             </button>
           </div>
         )}
 
         <div className="mac-content">
           <div className="mac-content__inner mac-content__inner--narrow">
-            <header className="mac-hero">
-              <DictaTile phase="idle" ready={allReady} size="lg" />
-              <div className="mac-hero__text">
-                <h1 className="mac-hero__title">
-                  Dictado local en Apple Silicon
+            <header className="mac-onboarding-head">
+              <DictaTile phase="idle" ready={allReady} size="md" />
+              <div className="mac-row__text">
+                <h1 className="mac-onboarding-head__title">
+                  {t.onboarding.headline}
                 </h1>
-                <p className="mac-hero__status">
-                  Prepara dos permisos de macOS y descarga un modelo Whisper.
-                  Sin nube ni cuentas.
-                </p>
+                <p className="mac-row__hint">{t.onboarding.subtitle}</p>
               </div>
             </header>
 
             <Section
-              title="1. Permisos de macOS"
+              title={t.onboarding.permissionsSection}
               action={
                 <button
                   type="button"
@@ -175,7 +176,7 @@ export function OnboardingView({
                     size={12}
                     className={checkingPerms ? "mac-spin" : ""}
                   />{" "}
-                  Verificar
+                  {t.common.recheck}
                 </button>
               }
             >
@@ -185,12 +186,12 @@ export function OnboardingView({
                     <Mic size={14} />
                   </IconTile>
                 }
-                label="Micrófono"
-                hint="Captura audio local al mantener pulsado el atajo."
+                label={t.general.microphoneLabel}
+                hint={t.onboarding.microphoneHint}
               >
                 {micReady ? (
                   <span className="mac-status mac-status--ok">
-                    <Check size={14} /> Activo
+                    <Check size={14} /> {t.common.authorized}
                   </span>
                 ) : (
                   <div className="mac-inline-actions">
@@ -200,14 +201,16 @@ export function OnboardingView({
                       onClick={handleRequestMic}
                       disabled={requestingMic}
                     >
-                      {requestingMic ? "Solicitando…" : "Solicitar"}
+                      {requestingMic
+                        ? t.common.requesting
+                        : t.onboarding.request}
                     </button>
                     <button
                       type="button"
                       className="mac-btn"
                       onClick={() => api.openSystemSettings("microphone")}
                     >
-                      Abrir Ajustes
+                      {t.common.openSettings}
                     </button>
                   </div>
                 )}
@@ -219,12 +222,12 @@ export function OnboardingView({
                     <ShieldCheck size={14} />
                   </IconTile>
                 }
-                label="Accesibilidad"
-                hint="Escucha Option derecha y pega el texto donde esté el cursor."
+                label={t.general.accessibilityLabel}
+                hint={t.onboarding.accessibilityHint(hotkeyMeta.label)}
               >
                 {axReady ? (
                   <span className="mac-status mac-status--ok">
-                    <Check size={14} /> Activo
+                    <Check size={14} /> {t.common.authorized}
                   </span>
                 ) : (
                   <button
@@ -232,40 +235,47 @@ export function OnboardingView({
                     className="mac-btn mac-btn--primary"
                     onClick={handleRequestAx}
                   >
-                    Activar en Ajustes
+                    {t.onboarding.enableInSettings}
                   </button>
                 )}
               </Row>
             </Section>
 
             <Section
-              title="2. Modelo local Whisper (ES / EN)"
+              title={t.onboarding.modelSection}
               action={
                 <button
                   type="button"
                   className="mac-btn mac-btn--compact"
                   onClick={handlePickCustomModel}
                 >
-                  <FolderOpen size={12} /> Archivo .bin
+                  <FolderOpen size={12} /> {t.onboarding.customBinButton}
                 </button>
               }
             >
               {models.map((item) => {
                 const activeDownload =
                   isDownloading && downloadProgress?.model_id === item.spec.id;
+                const copy = t.models.catalog[item.spec.id];
                 return (
                   <div key={item.spec.id} className="mac-row mac-row--model">
                     <div className="mac-row__text">
                       <div className="mac-model__head">
-                        <span className="mac-row__label">{item.spec.name}</span>
+                        <span className="mac-row__label">
+                          {copy?.name ?? item.spec.name}
+                        </span>
                         {item.spec.recommended && (
-                          <span className="mac-pill-tag">Recomendado</span>
+                          <span className="mac-pill-tag">
+                            {t.models.recommended}
+                          </span>
                         )}
                         <span className="mac-mono tabular">
                           {item.spec.size_mb} MB
                         </span>
                       </div>
-                      <div className="mac-row__hint">{item.spec.summary}</div>
+                      <div className="mac-row__hint">
+                        {copy?.summary ?? item.spec.summary}
+                      </div>
                       {activeDownload && (
                         <div className="mac-progress-wrap">
                           <div className="mac-progress">
@@ -286,7 +296,7 @@ export function OnboardingView({
                     <div className="mac-row__trailing">
                       {item.installed ? (
                         <span className="mac-status mac-status--ok">
-                          <Check size={14} /> Listo
+                          <Check size={14} /> {t.common.ready}
                         </span>
                       ) : activeDownload ? (
                         <button
@@ -294,7 +304,7 @@ export function OnboardingView({
                           className="mac-btn"
                           onClick={onCancelDownload}
                         >
-                          <X size={13} /> Cancelar
+                          <X size={13} /> {t.common.cancel}
                         </button>
                       ) : (
                         <button
@@ -303,7 +313,7 @@ export function OnboardingView({
                           disabled={isDownloading}
                           onClick={() => onDownloadModel(item.spec.id)}
                         >
-                          <Download size={13} /> Descargar
+                          <Download size={13} /> {t.common.download}
                         </button>
                       )}
                     </div>
@@ -312,36 +322,38 @@ export function OnboardingView({
               })}
             </Section>
 
-            <Section
-              title="3. Prueba rápida"
-              footer="Haz clic en el campo, mantén pulsado Option ⌥ derecha, dicta en español o inglés y suelta."
-            >
-              <div className="mac-row mac-row--stack">
-                <textarea
-                  className="mac-textarea"
-                  rows={2}
-                  value={testDraft}
-                  onChange={(e) => setTestDraft(e.target.value)}
-                  placeholder="Tu texto dictado aparecerá aquí…"
-                  aria-label="Campo de prueba de dictado"
-                />
-              </div>
-            </Section>
+            {allReady && (
+              <Section
+                title={t.onboarding.testSection}
+                footer={t.onboarding.testFooter(hotkeyMeta.cap)}
+              >
+                <div className="mac-row mac-row--stack">
+                  <textarea
+                    className="mac-textarea"
+                    rows={2}
+                    value={testDraft}
+                    onChange={(e) => setTestDraft(e.target.value)}
+                    placeholder={t.onboarding.testPlaceholder}
+                    aria-label={t.onboarding.testAria}
+                  />
+                </div>
+              </Section>
+            )}
           </div>
         </div>
 
         <footer className="mac-onboarding-footer">
           <span className="mac-row__hint">
             {allReady
-              ? "Todo listo para dictar en cualquier aplicación."
-              : "Puedes completar los pasos restantes desde Ajustes."}
+              ? t.onboarding.readyFooter
+              : t.onboarding.incompleteFooter}
           </span>
           <button
             type="button"
             className="mac-btn mac-btn--primary"
             onClick={onComplete}
           >
-            {allReady ? "Empezar a usar dicta" : "Continuar a Ajustes"}
+            {allReady ? t.onboarding.startButton : t.onboarding.continueButton}
           </button>
         </footer>
       </main>

@@ -3,7 +3,7 @@ pub mod cleanup;
 pub mod inject;
 pub mod stt;
 
-use crate::config::HudIdleMode;
+use crate::config::{HudIdleMode, ResolvedUiLanguage};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,11 +21,13 @@ pub enum PipelinePhase {
 pub struct PipelineStateEvent {
     pub phase: PipelinePhase,
     pub message: Option<String>,
+    pub message_code: Option<String>,
     pub preview: Option<String>,
     pub duration_ms: Option<u64>,
     pub cleanup_source: Option<cleanup::CleanupSource>,
     pub hotkey_cap: String,
     pub hud_idle_mode: HudIdleMode,
+    pub ui_language: ResolvedUiLanguage,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

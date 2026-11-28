@@ -7,6 +7,8 @@ export type HotkeyChoice =
 
 export type TriggerMode = "hold" | "toggle";
 export type LanguageChoice = "auto" | "es" | "en";
+export type UiLanguage = "system" | "en" | "es";
+export type ResolvedUiLanguage = "en" | "es";
 export type CleanupIntensity = "none" | "light" | "medium";
 export type HudIdleMode = "hidden" | "minimal_bar";
 export type ThemePreference = "system" | "light" | "dark";
@@ -28,6 +30,11 @@ export type CleanupSource =
 
 export type InjectOutcome = "pasted" | "copied_only" | "empty";
 
+export interface SystemLocaleInfo {
+  preferred_languages: string[];
+  resolved: ResolvedUiLanguage;
+}
+
 export interface AppConfig {
   hotkey: HotkeyChoice;
   trigger_mode: TriggerMode;
@@ -40,17 +47,20 @@ export interface AppConfig {
   ollama_model: string;
   auto_paste: boolean;
   hud_idle_mode: HudIdleMode;
+  ui_language: UiLanguage;
   onboarding_completed: boolean;
 }
 
 export interface PipelineStateEvent {
   phase: PipelinePhase;
   message: string | null;
+  message_code?: string | null;
   preview: string | null;
   duration_ms: number | null;
   cleanup_source: CleanupSource | null;
   hotkey_cap: string;
   hud_idle_mode: HudIdleMode;
+  ui_language?: ResolvedUiLanguage;
 }
 
 export interface PipelineMetrics {
@@ -123,14 +133,10 @@ export interface CleanupResult {
   note: string | null;
 }
 
-export const HOTKEY_OPTIONS: {
-  value: HotkeyChoice;
-  label: string;
-  cap: string;
-}[] = [
-  { value: "right_option", label: "Option derecha", cap: "⌥ Der" },
-  { value: "left_option", label: "Option izquierda", cap: "⌥ Izq" },
-  { value: "right_command", label: "Command derecha", cap: "⌘ Der" },
-  { value: "right_control", label: "Control derecha", cap: "⌃ Der" },
-  { value: "fn_key", label: "Fn / Globe", cap: "fn" },
+export const HOTKEY_CHOICES: HotkeyChoice[] = [
+  "right_option",
+  "left_option",
+  "right_command",
+  "right_control",
+  "fn_key",
 ];

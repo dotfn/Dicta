@@ -1,4 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import {
+  getBrowserPreferredLanguages,
+  readForcedLangFromUrl,
+  resolveLanguageFromTags,
+} from "./i18n";
 import type {
   AppConfig,
   CleanupIntensity,
@@ -8,6 +13,7 @@ import type {
   OllamaStatus,
   PermissionsStatus,
   PipelineStateEvent,
+  SystemLocaleInfo,
 } from "./types";
 
 export function isTauriRuntime(): boolean {
@@ -16,6 +22,11 @@ export function isTauriRuntime(): boolean {
     "__TAURI_INTERNALS__" in window &&
     Boolean((window as unknown as Record<string, unknown>).__TAURI_INTERNALS__)
   );
+}
+
+function previewParams(): URLSearchParams | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search);
 }
 
 // Browser-only preview state so the UI can be rendered & audited in Chromium outside Tauri
@@ -31,21 +42,20 @@ let previewConfig: AppConfig = {
   ollama_model: "qwen2.5:3b",
   auto_paste: true,
   hud_idle_mode: "hidden",
+  ui_language: readForcedLangFromUrl() ?? "system",
   onboarding_completed:
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("view") !== "onboarding"
-      : true,
+    previewParams()?.get("view") !== "onboarding",
 };
 
 const PREVIEW_MODELS: ModelStatus[] = [
   {
     spec: {
       id: "base",
-      name: "Whisper Base (Multilingüe)",
+      name: "Whisper Base",
       filename: "ggml-base.bin",
       url: "",
       size_mb: 148,
-      summary: "Ultraligero y muy rápido en Metal. Ideal para probar.",
+      summary: "Fastest and lightweight.",
       recommended: false,
     },
     installed: false,
@@ -55,11 +65,11 @@ const PREVIEW_MODELS: ModelStatus[] = [
   {
     spec: {
       id: "small",
-      name: "Whisper Small (Multilingüe)",
+      name: "Whisper Small",
       filename: "ggml-small.bin",
       url: "",
       size_mb: 488,
-      summary: "Mejor equilibrio velocidad y precisión en español e inglés.",
+      summary: "Best balance of speed and accuracy.",
       recommended: true,
     },
     installed: true,
@@ -69,11 +79,11 @@ const PREVIEW_MODELS: ModelStatus[] = [
   {
     spec: {
       id: "large-v3-turbo-q5_0",
-      name: "Whisper Large v3 Turbo Q5 (Multilingüe)",
+      name: "Whisper Large v3 Turbo",
       filename: "ggml-large-v3-turbo-q5_0.bin",
       url: "",
       size_mb: 574,
-      summary: "Máxima fidelidad en acentos, nombres propios y cambio ES/EN.",
+      summary: "Highest accuracy for accents and names.",
       recommended: false,
     },
     installed: false,
@@ -87,9 +97,10 @@ let previewHistory: DictationRecord[] = [
   {
     id: "preview-1",
     timestamp: new Date().toISOString(),
-    raw_text: "eh, quiero que la interfaz se parezca a lumus control.Además la píldora que se oculte sola",
+    raw_text:
+      "um, let's keep the interface clean like lumus control and hide the floating pill when idle",
     final_text:
-      "Quiero que la interfaz se parezca a Lumus Control. Además, que la píldora se oculte sola.",
+      "Let's keep the interface clean like Lumus Control and hide the floating pill when idle.",
     cleanup_source: "ollama",
     inject_outcome: "pasted",
     metrics: {
@@ -122,6 +133,17 @@ export const api = {
     if (!isTauriRuntime()) return { ...previewConfig };
     return invoke<AppConfig>("get_config");
   },
+  getSystemLocale: async (): Promise<SystemLocaleInfo> => {
+    if (!isTauriRuntime()) {
+      const forced = readForcedLangFromUrl();
+      const preferred = forced ? [forced] : getBrowserPreferredLanguages();
+      return {
+        preferred_languages: preferred,
+        resolved: forced ?? resolveLanguageFromTags(preferred),
+      };
+    }
+    return invoke<SystemLocaleInfo>("get_system_locale");
+  },
   saveConfig: async (newConfig: AppConfig): Promise<AppConfig> => {
     if (!isTauriRuntime()) {
       previewConfig = { ...newConfig };
@@ -131,20 +153,30 @@ export const api = {
   },
   getPipelineState: async (): Promise<PipelineStateEvent> => {
     if (!isTauriRuntime()) {
+      const forced = readForcedLangFromUrl();
+      const resolved =
+        previewConfig.ui_language === "system"
+          ? (forced ?? resolveLanguageFromTags(getBrowserPreferredLanguages()))
+          : previewConfig.ui_language;
       return {
         phase: "idle",
         message: null,
+        message_code: null,
         preview: null,
         duration_ms: null,
         cleanup_source: null,
-        hotkey_cap: "⌥ Der",
+        hotkey_cap: resolved === "es" ? "⌥ Der" : "⌥ R",
         hud_idle_mode: previewConfig.hud_idle_mode,
+        ui_language: resolved,
       };
     }
     return invoke<PipelineStateEvent>("get_pipeline_state");
   },
   getHistory: async (): Promise<DictationRecord[]> => {
-    if (!isTauriRuntime()) return [...previewHistory];
+    if (!isTauriRuntime()) {
+      if (previewParams()?.get("empty") === "1") return [];
+      return [...previewHistory];
+    }
     return invoke<DictationRecord[]>("get_history");
   },
   clearHistory: async (): Promise<void> => {
@@ -168,10 +200,11 @@ export const api = {
   },
   getPermissions: async (): Promise<PermissionsStatus> => {
     if (!isTauriRuntime()) {
+      const missingPerms = previewParams()?.get("perms") === "missing";
       return {
-        microphone: "authorized",
-        accessibility: true,
-        hotkey_active: true,
+        microphone: missingPerms ? "not_determined" : "authorized",
+        accessibility: !missingPerms,
+        hotkey_active: !missingPerms,
       };
     }
     return invoke<PermissionsStatus>("get_permissions");
@@ -196,6 +229,15 @@ export const api = {
   },
   getOllamaStatus: async (): Promise<OllamaStatus> => {
     if (!isTauriRuntime()) {
+      const offline = previewParams()?.get("ollama") === "offline";
+      if (offline) {
+        return {
+          available: false,
+          url: "http://127.0.0.1:11434",
+          models: [],
+          recommended_model: null,
+        };
+      }
       return {
         available: true,
         url: "http://127.0.0.1:11434",
@@ -211,10 +253,12 @@ export const api = {
   ): Promise<CleanupResult> => {
     if (!isTauriRuntime()) {
       return {
-        text: "Nos vemos mañana a las tres en la oficina.",
+        text: sampleText
+          .replace(/^(um|uh|eh|este)[,\s.…]+/i, "")
+          .trim(),
         source: "deterministic",
         elapsed_ms: 4,
-        note: "Vista previa sin backend Tauri",
+        note: null,
       };
     }
     return invoke<CleanupResult>("test_cleanup", { sampleText, intensity });

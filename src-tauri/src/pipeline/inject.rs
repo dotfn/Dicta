@@ -1,3 +1,4 @@
+use crate::config::ResolvedUiLanguage;
 use crate::macos::CursorPrecedingChar;
 use arboard::Clipboard;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ pub struct InjectResult {
     pub outcome: InjectOutcome,
     pub elapsed_ms: u64,
     pub note: Option<String>,
+    pub note_code: Option<&'static str>,
 }
 
 /// Decides whether a single leading space should be prepended before pasting `next_text`
@@ -79,6 +81,7 @@ pub fn inject_text(
     text: &str,
     auto_paste: bool,
     prepend_space: bool,
+    lang: ResolvedUiLanguage,
 ) -> Result<InjectResult, String> {
     let started = Instant::now();
     let trimmed = text.trim();
@@ -87,6 +90,7 @@ pub fn inject_text(
             outcome: InjectOutcome::Empty,
             elapsed_ms: 0,
             note: None,
+            note_code: None,
         });
     }
 
@@ -96,20 +100,29 @@ pub fn inject_text(
         trimmed.to_string()
     };
 
-    let mut clipboard =
-        Clipboard::new().map_err(|e| format!("No se pudo acceder al portapapeles: {e}"))?;
+    let mut clipboard = Clipboard::new().map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not access clipboard: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo acceder al portapapeles: {e}"),
+    })?;
 
     let previous_text = clipboard.get_text().ok();
 
     clipboard
         .set_text(if auto_paste { payload } else { trimmed.to_string() })
-        .map_err(|e| format!("No se pudo escribir en el portapapeles: {e}"))?;
+        .map_err(|e| match lang {
+            ResolvedUiLanguage::En => format!("Could not write to clipboard: {e}"),
+            ResolvedUiLanguage::Es => format!("No se pudo escribir en el portapapeles: {e}"),
+        })?;
 
     if !auto_paste {
         return Ok(InjectResult {
             outcome: InjectOutcome::CopiedOnly,
             elapsed_ms: started.elapsed().as_millis() as u64,
-            note: Some("Copiado al portapapeles (pegado automático desactivado)".to_string()),
+            note: Some(match lang {
+                ResolvedUiLanguage::En => "Copied to clipboard".to_string(),
+                ResolvedUiLanguage::Es => "Copiado al portapapeles".to_string(),
+            }),
+            note_code: Some("copied"),
         });
     }
 
@@ -117,16 +130,19 @@ pub fn inject_text(
         return Ok(InjectResult {
             outcome: InjectOutcome::CopiedOnly,
             elapsed_ms: started.elapsed().as_millis() as u64,
-            note: Some(
-                "Copiado al portapapeles. Activa Accesibilidad para pegar automáticamente."
-                    .to_string(),
-            ),
+            note: Some(match lang {
+                ResolvedUiLanguage::En => "Copied (enable Accessibility to auto-paste)".to_string(),
+                ResolvedUiLanguage::Es => {
+                    "Copiado (activa Accesibilidad para pegar automáticamente)".to_string()
+                }
+            }),
+            note_code: Some("copied_no_accessibility"),
         });
     }
 
     // Small pause to guarantee NSPasteboard has settled before Cmd+V reaches the target app
     std::thread::sleep(Duration::from_millis(35));
-    post_cmd_v()?;
+    post_cmd_v(lang)?;
 
     // Give the target app time to read NSPasteboard before restoring previous clipboard
     std::thread::sleep(Duration::from_millis(140));
@@ -138,25 +154,35 @@ pub fn inject_text(
         outcome: InjectOutcome::Pasted,
         elapsed_ms: started.elapsed().as_millis() as u64,
         note: None,
+        note_code: None,
     })
 }
 
 #[cfg(target_os = "macos")]
-fn post_cmd_v() -> Result<(), String> {
+fn post_cmd_v(lang: ResolvedUiLanguage) -> Result<(), String> {
     use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
     const KVK_ANSI_V: u16 = 9;
 
-    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
-        .map_err(|_| "No se pudo crear CGEventSource para pegar".to_string())?;
+    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|_| {
+        match lang {
+            ResolvedUiLanguage::En => "Could not create CGEventSource to paste".to_string(),
+            ResolvedUiLanguage::Es => "No se pudo crear CGEventSource para pegar".to_string(),
+        }
+    })?;
 
-    let key_down = CGEvent::new_keyboard_event(source.clone(), KVK_ANSI_V, true)
-        .map_err(|_| "No se pudo crear evento key_down para ⌘V".to_string())?;
+    let key_down =
+        CGEvent::new_keyboard_event(source.clone(), KVK_ANSI_V, true).map_err(|_| match lang {
+            ResolvedUiLanguage::En => "Could not create key_down event for ⌘V".to_string(),
+            ResolvedUiLanguage::Es => "No se pudo crear evento key_down para ⌘V".to_string(),
+        })?;
     key_down.set_flags(CGEventFlags::CGEventFlagCommand);
 
-    let key_up = CGEvent::new_keyboard_event(source, KVK_ANSI_V, false)
-        .map_err(|_| "No se pudo crear evento key_up para ⌘V".to_string())?;
+    let key_up = CGEvent::new_keyboard_event(source, KVK_ANSI_V, false).map_err(|_| match lang {
+        ResolvedUiLanguage::En => "Could not create key_up event for ⌘V".to_string(),
+        ResolvedUiLanguage::Es => "No se pudo crear evento key_up para ⌘V".to_string(),
+    })?;
     key_up.set_flags(CGEventFlags::CGEventFlagCommand);
 
     key_down.post(CGEventTapLocation::HID);
@@ -167,8 +193,11 @@ fn post_cmd_v() -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn post_cmd_v() -> Result<(), String> {
-    Err("Pegado automático solo soportado en macOS".to_string())
+fn post_cmd_v(lang: ResolvedUiLanguage) -> Result<(), String> {
+    Err(match lang {
+        ResolvedUiLanguage::En => "Auto-paste is only supported on macOS".to_string(),
+        ResolvedUiLanguage::Es => "Pegado automático solo soportado en macOS".to_string(),
+    })
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Check,
@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Globe,
   Keyboard,
+  Languages,
   Mic,
   PanelLeft,
   RefreshCw,
@@ -18,10 +19,10 @@ import {
   Sparkles,
   SunMoon,
   Trash2,
-  TriangleAlert,
   X,
 } from "lucide-react";
 import { api, isTauriRuntime } from "../api";
+import { getTranslations, translations } from "../i18n";
 import {
   DictaTile,
   IconTile,
@@ -31,11 +32,10 @@ import {
   Switch,
 } from "./primitives";
 import {
-  HOTKEY_OPTIONS,
+  HOTKEY_CHOICES,
   type AppConfig,
   type CleanupIntensity,
   type CleanupResult,
-  type CleanupSource,
   type DictationRecord,
   type DownloadProgressEvent,
   type HudIdleMode,
@@ -44,14 +44,18 @@ import {
   type OllamaStatus,
   type PermissionsStatus,
   type PipelinePhase,
+  type ResolvedUiLanguage,
   type ThemePreference,
   type TriggerMode,
+  type UiLanguage,
 } from "../types";
 
 type TabId = "general" | "stt" | "cleanup" | "history";
 
 interface SettingsViewProps {
   config: AppConfig;
+  lang: ResolvedUiLanguage;
+  systemResolvedLang: ResolvedUiLanguage;
   phase: PipelinePhase;
   theme: ThemePreference;
   permissions: PermissionsStatus;
@@ -74,30 +78,6 @@ interface SettingsViewProps {
 const IS_MAC =
   typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
 
-const SOURCE_LABELS: Record<CleanupSource, string> = {
-  ollama: "Ollama",
-  deterministic: "Local ES/EN",
-  raw: "Sin cambios",
-  drift_fallback: "Original (anti-deriva)",
-  ollama_unavailable_fallback: "Fallback local ES/EN",
-};
-
-const TAB_META: Record<TabId, { title: string; subtitle: string }> = {
-  general: { title: "General", subtitle: "" },
-  stt: {
-    title: "Motor STT",
-    subtitle: "Metal Whisper en Apple Silicon",
-  },
-  cleanup: {
-    title: "Limpieza",
-    subtitle: "Muletillas, puntuación y autocorrecciones",
-  },
-  history: {
-    title: "Historial",
-    subtitle: "Solo en memoria durante esta sesión",
-  },
-};
-
 function initialTab(): TabId {
   if (typeof window === "undefined") return "general";
   const view = new URLSearchParams(window.location.search).get("view");
@@ -112,8 +92,21 @@ function initialTab(): TabId {
   return "general";
 }
 
+function shortModelMeta(modelId: string, customPath: string | null): string {
+  if (customPath) return "GGML";
+  if (modelId.startsWith("large-v3-turbo")) return "turbo";
+  return modelId;
+}
+
+function fileBasename(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
 export function SettingsView({
   config,
+  lang,
+  systemResolvedLang,
   phase,
   theme,
   permissions,
@@ -132,17 +125,25 @@ export function SettingsView({
   onClearHistory,
   onReopenOnboarding,
 }: SettingsViewProps) {
+  const t = getTranslations(lang);
   const [tab, setTab] = useState<TabId>(initialTab);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [sampleText, setSampleText] = useState(
-    "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina.Además revisa dotfn.dev",
-  );
+  const [sampleText, setSampleText] = useState(t.cleanup.sampleDefault);
+  const [sampleEdited, setSampleEdited] = useState(false);
   const [sampleResult, setSampleResult] = useState<CleanupResult | null>(null);
   const [testingCleanup, setTestingCleanup] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [checkingPerms, setCheckingPerms] = useState(false);
+  const [checkingOllama, setCheckingOllama] = useState(false);
   const [requestingMic, setRequestingMic] = useState(false);
+
+  // Keep default cleanup sample aligned with the active UI language until user edits it
+  useEffect(() => {
+    if (!sampleEdited) {
+      setSampleText(translations[lang].cleanup.sampleDefault);
+      setSampleResult(null);
+    }
+  }, [lang, sampleEdited]);
 
   const isDownloading = downloadProgress?.status === "downloading";
   const trafficLights = isTauriRuntime() && IS_MAC;
@@ -153,48 +154,41 @@ export function SettingsView({
   const permsReady =
     permissions.microphone === "authorized" && permissions.accessibility;
   const systemReady = activeModelInstalled && permsReady;
-  const hotkeyOption =
-    HOTKEY_OPTIONS.find((h) => h.value === config.hotkey) ?? HOTKEY_OPTIONS[0];
+  const hotkeyMeta = t.hotkeys[config.hotkey] ?? t.hotkeys.right_option;
 
-  const statusText =
+  const effectiveCleanupLevel: CleanupIntensity = config.cleanup_enabled
+    ? config.cleanup_intensity
+    : "none";
+  const cleanupActive = effectiveCleanupLevel !== "none";
+
+  const statusHeadline =
     phase === "recording"
-      ? "Escuchando"
+      ? t.status.listening
       : phase === "transcribing"
-        ? "Transcribiendo"
+        ? t.status.transcribing
         : phase === "cleaning"
-          ? "Puliendo texto"
+          ? t.status.cleaning
           : phase === "done"
-            ? "Texto pegado"
+            ? t.status.pasted
             : phase === "error"
-              ? "Revisar aviso"
+              ? t.status.error
               : !activeModelInstalled
-                ? "Falta modelo Whisper"
+                ? t.status.modelMissing
                 : !permsReady
-                  ? "Permisos pendientes"
-                  : `Listo · ${hotkeyOption.cap}`;
+                  ? t.status.permissionsNeeded
+                  : t.status.ready;
 
-  const statusDot =
-    phase === "recording" || phase === "error"
-      ? "mac-dot--bad"
-      : phase === "transcribing" ||
-          phase === "cleaning" ||
-          !activeModelInstalled ||
-          !permsReady
-        ? "mac-dot--warn"
-        : "mac-dot--ok";
+  const statusDetail = !activeModelInstalled
+    ? t.status.modelMissingHint
+    : !permsReady
+      ? t.status.permissionsNeededHint
+      : config.trigger_mode === "hold"
+        ? t.status.holdPrompt(hotkeyMeta.label)
+        : t.status.togglePrompt(hotkeyMeta.label);
 
   const navigate = (next: TabId) => {
     setTab(next);
     setSidebarOpen(false);
-  };
-
-  const handleToolbarRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await Promise.all([onRefreshPermissions(), onRefreshOllama()]);
-    } finally {
-      setRefreshing(false);
-    }
   };
 
   const handleCheckPermissions = async () => {
@@ -203,6 +197,15 @@ export function SettingsView({
       await onRefreshPermissions();
     } finally {
       setCheckingPerms(false);
+    }
+  };
+
+  const handleCheckOllama = async () => {
+    setCheckingOllama(true);
+    try {
+      await onRefreshOllama();
+    } finally {
+      setCheckingOllama(false);
     }
   };
 
@@ -238,7 +241,7 @@ export function SettingsView({
   const handleRunCleanupTest = async () => {
     setTestingCleanup(true);
     try {
-      const res = await api.testCleanup(sampleText, config.cleanup_intensity);
+      const res = await api.testCleanup(sampleText, effectiveCleanupLevel);
       setSampleResult(res);
     } finally {
       setTestingCleanup(false);
@@ -249,7 +252,7 @@ export function SettingsView({
     if (!isTauriRuntime()) return;
     const selected = await open({
       multiple: false,
-      title: "Seleccionar archivo GGML (.bin)",
+      title: t.models.dialogTitle,
       filters: [{ name: "Whisper GGML", extensions: ["bin", "ggml"] }],
     });
     if (typeof selected === "string" && selected.length > 0) {
@@ -257,20 +260,21 @@ export function SettingsView({
     }
   };
 
+  const systemLangDisplay = translations[systemResolvedLang].langName;
+
   return (
     <div className={`mac-app ${trafficLights ? "mac-app--traffic" : ""}`}>
       <button
         type="button"
         className={`mac-scrim ${sidebarOpen ? "is-open" : ""}`}
-        aria-label="Cerrar barra lateral"
+        aria-label={t.nav.closeSidebar}
         onClick={() => setSidebarOpen(false)}
       />
 
       <aside
         className={`mac-sidebar ${sidebarOpen ? "is-open" : ""}`}
-        aria-label="Navegación principal"
+        aria-label={t.nav.ariaLabel}
       >
-        {/* Zona superior arrastrable reservada para los botones de ventana de macOS */}
         <div
           data-tauri-drag-region
           className={`mac-sidebar__top ${trafficLights ? "mac-sidebar__top--traffic" : ""}`}
@@ -281,24 +285,6 @@ export function SettingsView({
             <span className="mac-nav__brand-name" data-tauri-drag-region>
               dicta
             </span>
-            <span className="mac-nav__brand-status" data-tauri-drag-region>
-              <span
-                className={`mac-dot ${statusDot}`}
-                aria-hidden="true"
-                data-tauri-drag-region
-              />
-              {phase === "recording"
-                ? "Grabando"
-                : phase === "transcribing" || phase === "cleaning"
-                  ? "Procesando"
-                  : systemReady
-                    ? "Listo"
-                    : "Atención"}
-            </span>
-          </div>
-
-          <div className="mac-nav__header" data-tauri-drag-region>
-            <span data-tauri-drag-region>Dictado</span>
           </div>
 
           <button
@@ -310,7 +296,7 @@ export function SettingsView({
             <span className="mac-nav__glyph">
               <Sliders size={15} />
             </span>
-            <span className="mac-nav__label">General</span>
+            <span className="mac-nav__label">{t.tabs.general}</span>
           </button>
 
           <button
@@ -322,10 +308,10 @@ export function SettingsView({
             <span className="mac-nav__glyph">
               <Cpu size={15} />
             </span>
-            <span className="mac-nav__label">Motor STT</span>
+            <span className="mac-nav__label">{t.tabs.stt}</span>
             {activeModelInstalled && (
               <span className="mac-nav__meta">
-                {config.custom_model_path ? "GGML" : config.model_id}
+                {shortModelMeta(config.model_id, config.custom_model_path)}
               </span>
             )}
           </button>
@@ -339,7 +325,7 @@ export function SettingsView({
             <span className="mac-nav__glyph">
               <Sparkles size={15} />
             </span>
-            <span className="mac-nav__label">Limpieza</span>
+            <span className="mac-nav__label">{t.tabs.cleanup}</span>
           </button>
 
           <button
@@ -351,79 +337,44 @@ export function SettingsView({
             <span className="mac-nav__glyph">
               <Clock size={15} />
             </span>
-            <span className="mac-nav__label">Historial</span>
+            <span className="mac-nav__label">{t.tabs.history}</span>
             {history.length > 0 && (
               <span className="mac-nav__meta">{history.length}</span>
             )}
           </button>
         </div>
 
-        <div className="mac-nav__footer">
-          <button
-            type="button"
-            className={`mac-btn mac-btn--full ${phase === "recording" ? "mac-btn--recording" : "mac-btn--primary"}`}
-            onMouseDown={() => api.startDictation().catch(() => {})}
-            onMouseUp={() => api.stopDictation().catch(() => {})}
-            onMouseLeave={() => {
-              if (phase === "recording") {
-                api.stopDictation().catch(() => {});
-              }
-            }}
-          >
-            <Mic size={14} />
-            {phase === "recording"
-              ? "Suelta para transcribir"
-              : "Mantén para dictar"}
-          </button>
-          <button
-            type="button"
-            className="mac-nav__item mac-nav__item--subtle"
-            onClick={onReopenOnboarding}
-          >
-            <span className="mac-nav__glyph">
-              <Compass size={15} />
-            </span>
-            <span className="mac-nav__label">Guía de inicio</span>
-          </button>
-        </div>
+        {!systemReady && (
+          <div className="mac-nav__footer">
+            <button
+              type="button"
+              className="mac-nav__item mac-nav__item--subtle"
+              onClick={onReopenOnboarding}
+            >
+              <span className="mac-nav__glyph">
+                <Compass size={15} />
+              </span>
+              <span className="mac-nav__label">{t.nav.setupGuide}</span>
+            </button>
+          </div>
+        )}
       </aside>
 
       <main className="mac-main">
-        {/* Barra superior arrastrable al estilo Lumus Control */}
         <header className="mac-toolbar" data-tauri-drag-region>
           <button
             type="button"
             className="mac-toolbtn mac-toolbtn--menu"
             onClick={() => setSidebarOpen(true)}
-            aria-label="Abrir barra lateral"
+            aria-label={t.nav.openSidebar}
           >
             <PanelLeft size={17} />
           </button>
 
           <div className="mac-toolbar__titles" data-tauri-drag-region>
-            {tab !== "general" && (
-              <div className="mac-toolbar__title" data-tauri-drag-region>
-                {TAB_META[tab].title}
-              </div>
-            )}
-            {tab !== "general" && TAB_META[tab].subtitle && (
-              <div className="mac-toolbar__subtitle" data-tauri-drag-region>
-                {TAB_META[tab].subtitle}
-              </div>
-            )}
-          </div>
-
-          <div className="mac-toolgroup">
-            <button
-              type="button"
-              className="mac-toolbtn"
-              onClick={handleToolbarRefresh}
-              disabled={refreshing}
-              aria-label="Comprobar permisos y estado de Ollama"
-              title="Comprobar permisos y estado de Ollama"
-            >
-              <RefreshCw size={15} className={refreshing ? "mac-spin" : ""} />
-            </button>
+            <h1 className="mac-toolbar__title" data-tauri-drag-region>
+              {t.tabs[tab]}
+            </h1>
           </div>
         </header>
 
@@ -435,7 +386,7 @@ export function SettingsView({
               className="mac-btn mac-btn--compact"
               onClick={onDismissError}
             >
-              Cerrar
+              {t.common.dismiss}
             </button>
           </div>
         )}
@@ -444,57 +395,46 @@ export function SettingsView({
           <div className="mac-content__inner">
             {tab === "general" && (
               <>
-                <header className="mac-hero">
-                  <DictaTile phase={phase} ready={systemReady} size="lg" />
-                  <div className="mac-hero__text">
-                    <div className="mac-hero__title-row">
-                      <h1 className="mac-hero__title">dicta</h1>
+                <div
+                  className={`mac-status-card ${!systemReady ? "mac-status-card--warn" : ""}`}
+                  role="status"
+                >
+                  <DictaTile phase={phase} ready={systemReady} size="md" />
+                  <div className="mac-row__text">
+                    <div className="mac-status-card__title">
+                      {statusHeadline}
                     </div>
-                    <p className="mac-hero__status" role="status">
-                      <span
-                        className={`mac-dot ${statusDot}`}
-                        aria-hidden="true"
-                      />
-                      <span>{statusText}</span>
-                    </p>
+                    <div className="mac-row__hint">{statusDetail}</div>
                   </div>
-                  <kbd className="mac-kbd">{hotkeyOption.cap}</kbd>
-                </header>
-
-                {!activeModelInstalled && (
-                  <div className="mac-notice" role="status">
-                    <TriangleAlert
-                      size={18}
-                      className="mac-notice__icon"
-                      aria-hidden="true"
-                    />
-                    <div className="mac-row__text">
-                      <div className="mac-row__label">
-                        Falta descargar un modelo Whisper
-                      </div>
-                      <div className="mac-row__hint">
-                        Elige Small o Base en Motor STT para dictar en local.
-                      </div>
-                    </div>
+                  {!activeModelInstalled ? (
                     <button
                       type="button"
                       className="mac-btn mac-btn--primary"
                       onClick={() => navigate("stt")}
                     >
-                      Abrir Motor STT
+                      {t.status.openModels}
                     </button>
-                  </div>
-                )}
+                  ) : !permsReady ? (
+                    <button
+                      type="button"
+                      className="mac-btn mac-btn--primary"
+                      onClick={onReopenOnboarding}
+                    >
+                      {t.status.openSetup}
+                    </button>
+                  ) : (
+                    <kbd className="mac-kbd">{hotkeyMeta.cap}</kbd>
+                  )}
+                </div>
 
-                <Section title="Dictado y atajo">
+                <Section title={t.general.dictationSection}>
                   <Row
                     icon={
                       <IconTile color="#007aff">
                         <Keyboard size={14} />
                       </IconTile>
                     }
-                    label="Tecla de dictado"
-                    hint="Funciona desde cualquier aplicación de macOS."
+                    label={t.general.shortcutLabel}
                     htmlFor="hotkey-select"
                   >
                     <select
@@ -508,24 +448,24 @@ export function SettingsView({
                         })
                       }
                     >
-                      {HOTKEY_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label} ({opt.cap})
-                        </option>
-                      ))}
+                      {HOTKEY_CHOICES.map((value) => {
+                        const opt = t.hotkeys[value];
+                        return (
+                          <option key={value} value={value}>
+                            {opt.label} ({opt.cap})
+                          </option>
+                        );
+                      })}
                     </select>
                   </Row>
 
-                  <Row
-                    label="Modo de activación"
-                    hint="Mantener pulsado para dictar rápido o alternar inicio y fin."
-                  >
+                  <Row label={t.general.activationLabel}>
                     <Segmented<TriggerMode>
                       value={config.trigger_mode}
-                      label="Modo de activación"
+                      label={t.general.activationAria}
                       options={[
-                        { value: "hold", label: "Mantener" },
-                        { value: "toggle", label: "Alternar" },
+                        { value: "hold", label: t.general.hold },
+                        { value: "toggle", label: t.general.toggle },
                       ]}
                       onChange={(trigger_mode) =>
                         onUpdateConfig({ ...config, trigger_mode })
@@ -539,14 +479,14 @@ export function SettingsView({
                         <Globe size={14} />
                       </IconTile>
                     }
-                    label="Idioma de dictado"
-                    hint="Automático detecta español, inglés o mezcla."
+                    label={t.general.dictationLanguageLabel}
+                    hint={t.general.dictationLanguageHint}
                   >
                     <Segmented<LanguageChoice>
                       value={config.language}
-                      label="Idioma de dictado"
+                      label={t.general.dictationLanguageAria}
                       options={[
-                        { value: "auto", label: "Auto" },
+                        { value: "auto", label: t.general.auto },
                         { value: "es", label: "Español" },
                         { value: "en", label: "English" },
                       ]}
@@ -557,20 +497,17 @@ export function SettingsView({
                   </Row>
                 </Section>
 
-                <Section
-                  title="Píldora flotante e inserción"
-                  footer="En modo Oculta la píldora no aparece en pantalla hasta que empiezas a dictar y desaparece apenas pega el texto."
-                >
+                <Section title={t.general.indicatorSection}>
                   <Row
-                    label="Píldora en reposo"
-                    hint="Elige ocultarla por completo o dejar una barra mínima abajo."
+                    label={t.general.idleIndicatorLabel}
+                    hint={t.general.idleIndicatorHint}
                   >
                     <Segmented<HudIdleMode>
                       value={config.hud_idle_mode}
-                      label="Píldora en reposo"
+                      label={t.general.idleIndicatorAria}
                       options={[
-                        { value: "hidden", label: "Oculta" },
-                        { value: "minimal_bar", label: "Barra mínima" },
+                        { value: "hidden", label: t.general.hidden },
+                        { value: "minimal_bar", label: t.general.minimalBar },
                       ]}
                       onChange={(hud_idle_mode) =>
                         onUpdateConfig({ ...config, hud_idle_mode })
@@ -579,13 +516,13 @@ export function SettingsView({
                   </Row>
 
                   <Row
-                    label="Pegar automáticamente en el cursor"
-                    hint="Inserta con ⌘V y restaura tu portapapeles anterior."
+                    label={t.general.autoPasteLabel}
+                    hint={t.general.autoPasteHint}
                     htmlFor="auto-paste-toggle"
                   >
                     <Switch
                       id="auto-paste-toggle"
-                      label="Pegar automáticamente en el cursor"
+                      label={t.general.autoPasteLabel}
                       checked={config.auto_paste}
                       onChange={(auto_paste) =>
                         onUpdateConfig({ ...config, auto_paste })
@@ -594,30 +531,57 @@ export function SettingsView({
                   </Row>
                 </Section>
 
-                <Section title="Apariencia">
+                <Section title={t.general.appearanceSection}>
                   <Row
                     icon={
                       <IconTile color="#636366">
                         <SunMoon size={14} />
                       </IconTile>
                     }
-                    label="Tema"
+                    label={t.general.themeLabel}
                   >
                     <Segmented<ThemePreference>
                       value={theme}
-                      label="Tema de la interfaz"
+                      label={t.general.themeAria}
                       options={[
-                        { value: "system", label: "Sistema" },
-                        { value: "light", label: "Claro" },
-                        { value: "dark", label: "Oscuro" },
+                        { value: "system", label: t.general.system },
+                        { value: "light", label: t.general.light },
+                        { value: "dark", label: t.general.dark },
                       ]}
                       onChange={onChangeTheme}
+                    />
+                  </Row>
+
+                  <Row
+                    icon={
+                      <IconTile color="#007aff">
+                        <Languages size={14} />
+                      </IconTile>
+                    }
+                    label={t.general.uiLanguageLabel}
+                    hint={
+                      config.ui_language === "system"
+                        ? t.general.uiLanguageHintSystem(systemLangDisplay)
+                        : t.general.uiLanguageHintManual
+                    }
+                  >
+                    <Segmented<UiLanguage>
+                      value={config.ui_language}
+                      label={t.general.uiLanguageAria}
+                      options={[
+                        { value: "system", label: t.general.system },
+                        { value: "en", label: "English" },
+                        { value: "es", label: "Español" },
+                      ]}
+                      onChange={(ui_language) =>
+                        onUpdateConfig({ ...config, ui_language })
+                      }
                     />
                   </Row>
                 </Section>
 
                 <Section
-                  title="Permisos de macOS"
+                  title={t.general.permissionsSection}
                   action={
                     <button
                       type="button"
@@ -629,7 +593,7 @@ export function SettingsView({
                         size={12}
                         className={checkingPerms ? "mac-spin" : ""}
                       />{" "}
-                      Comprobar
+                      {t.common.recheck}
                     </button>
                   }
                 >
@@ -639,21 +603,21 @@ export function SettingsView({
                         <Mic size={14} />
                       </IconTile>
                     }
-                    label="Micrófono"
-                    hint="Captura audio local únicamente mientras dictas."
+                    label={t.general.microphoneLabel}
+                    hint={t.general.microphoneHint}
                   >
                     {permissions.microphone === "authorized" ? (
                       <span className="mac-status mac-status--ok">
-                        <Check size={14} /> Autorizado
+                        <Check size={14} /> {t.common.authorized}
                       </span>
                     ) : (
                       <div className="mac-inline-actions">
                         <span className="mac-status mac-status--warn">
                           {permissions.microphone === "denied"
-                            ? "Denegado"
+                            ? t.common.denied
                             : permissions.microphone === "restricted"
-                              ? "Restringido"
-                              : "Pendiente"}
+                              ? t.common.restricted
+                              : t.common.pending}
                         </span>
                         <button
                           type="button"
@@ -666,11 +630,11 @@ export function SettingsView({
                           disabled={requestingMic}
                         >
                           {requestingMic
-                            ? "Solicitando…"
+                            ? t.common.requesting
                             : permissions.microphone === "denied" ||
                                 permissions.microphone === "restricted"
-                              ? "Abrir Ajustes"
-                              : "Solicitar permiso"}
+                              ? t.common.openSettings
+                              : t.common.requestPermission}
                         </button>
                       </div>
                     )}
@@ -682,17 +646,17 @@ export function SettingsView({
                         <ShieldCheck size={14} />
                       </IconTile>
                     }
-                    label="Accesibilidad"
-                    hint="Escucha el atajo global y pega el texto en el cursor."
+                    label={t.general.accessibilityLabel}
+                    hint={t.general.accessibilityHint}
                   >
                     {permissions.accessibility ? (
                       <span className="mac-status mac-status--ok">
-                        <Check size={14} /> Autorizado
+                        <Check size={14} /> {t.common.authorized}
                       </span>
                     ) : (
                       <div className="mac-inline-actions">
                         <span className="mac-status mac-status--warn">
-                          Pendiente
+                          {t.common.pending}
                         </span>
                         <button
                           type="button"
@@ -701,16 +665,13 @@ export function SettingsView({
                             api.openSystemSettings("accessibility")
                           }
                         >
-                          Abrir Ajustes
+                          {t.common.openSettings}
                         </button>
                       </div>
                     )}
                   </Row>
 
-                  <Row
-                    label="Atajo global"
-                    hint="Estado del listener de teclado en segundo plano."
-                  >
+                  <Row label={t.general.globalShortcutLabel}>
                     <span
                       className={`mac-status ${permissions.hotkey_active ? "mac-status--ok" : "mac-status--warn"}`}
                     >
@@ -718,7 +679,9 @@ export function SettingsView({
                         className={`mac-dot ${permissions.hotkey_active ? "mac-dot--ok" : "mac-dot--warn"}`}
                         aria-hidden="true"
                       />
-                      {permissions.hotkey_active ? "Escuchando" : "Inactivo"}
+                      {permissions.hotkey_active
+                        ? t.general.shortcutListening
+                        : t.general.shortcutInactive}
                     </span>
                   </Row>
                 </Section>
@@ -728,8 +691,8 @@ export function SettingsView({
             {tab === "stt" && (
               <>
                 <Section
-                  title="Modelos Whisper (GPU Metal)"
-                  footer="Los modelos se descargan una sola vez en Application Support y corren 100 % en local."
+                  title={t.models.sectionTitle}
+                  footer={t.models.sectionFooter}
                 >
                   {models.map((item) => {
                     const selected =
@@ -738,23 +701,26 @@ export function SettingsView({
                     const activeDownload =
                       isDownloading &&
                       downloadProgress?.model_id === item.spec.id;
+                    const copy = t.models.catalog[item.spec.id];
 
                     return (
                       <div key={item.spec.id} className="mac-row mac-row--model">
                         <div className="mac-row__text">
                           <div className="mac-model__head">
                             <span className="mac-row__label">
-                              {item.spec.name}
+                              {copy?.name ?? item.spec.name}
                             </span>
                             {item.spec.recommended && (
-                              <span className="mac-pill-tag">Recomendado</span>
+                              <span className="mac-pill-tag">
+                                {t.models.recommended}
+                              </span>
                             )}
                             <span className="mac-mono tabular">
                               {item.spec.size_mb} MB
                             </span>
                           </div>
                           <div className="mac-row__hint">
-                            {item.spec.summary}
+                            {copy?.summary ?? item.spec.summary}
                           </div>
                           {activeDownload && (
                             <div className="mac-progress-wrap">
@@ -777,7 +743,7 @@ export function SettingsView({
                           {item.installed ? (
                             selected ? (
                               <span className="mac-status mac-status--ok">
-                                <Check size={14} /> Activo
+                                <Check size={14} /> {t.common.active}
                               </span>
                             ) : (
                               <button
@@ -791,7 +757,7 @@ export function SettingsView({
                                   })
                                 }
                               >
-                                Usar
+                                {t.common.use}
                               </button>
                             )
                           ) : activeDownload ? (
@@ -800,7 +766,7 @@ export function SettingsView({
                               className="mac-btn"
                               onClick={onCancelDownload}
                             >
-                              <X size={13} /> Cancelar
+                              <X size={13} /> {t.common.cancel}
                             </button>
                           ) : (
                             <button
@@ -809,7 +775,7 @@ export function SettingsView({
                               disabled={isDownloading}
                               onClick={() => onDownloadModel(item.spec.id)}
                             >
-                              <Download size={13} /> Descargar
+                              <Download size={13} /> {t.common.download}
                             </button>
                           )}
                         </div>
@@ -818,12 +784,17 @@ export function SettingsView({
                   })}
                 </Section>
 
-                <Section title="Archivo GGML personalizado">
+                <Section title={t.models.customSectionTitle}>
                   <Row
-                    label="Modelo externo (.bin)"
+                    label={t.models.customFileLabel}
                     hint={
-                      <span className="mac-mono mac-mono--wrap">
-                        {config.custom_model_path ?? "Ninguno seleccionado"}
+                      <span
+                        className="mac-mono"
+                        title={config.custom_model_path ?? undefined}
+                      >
+                        {config.custom_model_path
+                          ? fileBasename(config.custom_model_path)
+                          : t.common.none}
                       </span>
                     }
                   >
@@ -839,7 +810,7 @@ export function SettingsView({
                             })
                           }
                         >
-                          Quitar
+                          {t.common.remove}
                         </button>
                       )}
                       <button
@@ -847,7 +818,7 @@ export function SettingsView({
                         className="mac-btn"
                         onClick={handlePickCustomModel}
                       >
-                        <FolderOpen size={13} /> Elegir…
+                        <FolderOpen size={13} /> {t.common.choose}
                       </button>
                     </div>
                   </Row>
@@ -857,72 +828,67 @@ export function SettingsView({
 
             {tab === "cleanup" && (
               <>
-                <Section
-                  title="Limpieza automática"
-                  footer="Con Ollama activo usa el modelo local elegido; si no está corriendo aplica limpieza determinista ES/EN al instante."
-                >
+                <Section title={t.cleanup.sectionTitle}>
                   <Row
-                    label="Activar limpieza"
-                    hint="Quita muletillas y corrige puntuación y espacios tras puntos."
-                    htmlFor="cleanup-enabled"
-                  >
-                    <Switch
-                      id="cleanup-enabled"
-                      label="Activar limpieza automática"
-                      checked={config.cleanup_enabled}
-                      onChange={(cleanup_enabled) =>
-                        onUpdateConfig({ ...config, cleanup_enabled })
-                      }
-                    />
-                  </Row>
-
-                  <Row
-                    label="Intensidad"
-                    hint="Suave quita muletillas; Media aplica autocorrecciones."
+                    label={t.cleanup.levelLabel}
+                    hint={t.cleanup.levelHint}
                   >
                     <Segmented<CleanupIntensity>
-                      value={config.cleanup_intensity}
-                      label="Intensidad de limpieza"
-                      disabled={!config.cleanup_enabled}
+                      value={effectiveCleanupLevel}
+                      label={t.cleanup.levelAria}
                       options={[
-                        { value: "none", label: "Ninguna" },
-                        { value: "light", label: "Suave" },
-                        { value: "medium", label: "Media" },
+                        { value: "none", label: t.cleanup.off },
+                        { value: "light", label: t.cleanup.light },
+                        { value: "medium", label: t.cleanup.medium },
                       ]}
-                      onChange={(cleanup_intensity) =>
-                        onUpdateConfig({ ...config, cleanup_intensity })
+                      onChange={(level) =>
+                        onUpdateConfig({
+                          ...config,
+                          cleanup_enabled: level !== "none",
+                          cleanup_intensity: level,
+                        })
                       }
                     />
                   </Row>
                 </Section>
 
                 <Section
-                  title="Ollama local (opcional)"
+                  title={t.cleanup.ollamaSectionTitle}
+                  disabled={!cleanupActive}
                   action={
                     <button
                       type="button"
                       className="mac-btn mac-btn--compact"
-                      onClick={onRefreshOllama}
+                      onClick={handleCheckOllama}
+                      disabled={!cleanupActive || checkingOllama}
                     >
-                      <RefreshCw size={12} /> Detectar
+                      <RefreshCw
+                        size={12}
+                        className={checkingOllama ? "mac-spin" : ""}
+                      />{" "}
+                      {t.cleanup.detect}
                     </button>
                   }
                 >
                   {ollama.available ? (
                     <>
                       <Row
-                        label="Estado"
-                        hint={`${ollama.url} · ${ollama.models.length} ${ollama.models.length === 1 ? "modelo" : "modelos"}`}
+                        label={t.cleanup.statusLabel}
+                        hint={`${ollama.url} · ${t.cleanup.modelCount(ollama.models.length)}`}
                       >
                         <span className="mac-status mac-status--ok">
-                          <Check size={14} /> Conectado
+                          <Check size={14} /> {t.cleanup.connected}
                         </span>
                       </Row>
                       {ollama.models.length > 0 && (
-                        <Row label="Modelo de limpieza" htmlFor="ollama-model">
+                        <Row
+                          label={t.cleanup.ollamaModelLabel}
+                          htmlFor="ollama-model"
+                        >
                           <select
                             id="ollama-model"
                             className="mac-select"
+                            disabled={!cleanupActive}
                             value={
                               ollama.models.includes(config.ollama_model)
                                 ? config.ollama_model
@@ -947,12 +913,10 @@ export function SettingsView({
                   ) : (
                     <div className="mac-row mac-row--stack">
                       <div className="mac-row__label">
-                        Ollama no está corriendo en {config.ollama_url}
+                        {t.cleanup.ollamaOfflineTitle(config.ollama_url)}
                       </div>
                       <div className="mac-row__hint">
-                        dicta sigue funcionando sin latencia usando limpieza
-                        determinista ES/EN. Si quieres limpieza con LLM local,
-                        inicia Ollama y ejecuta{" "}
+                        {t.cleanup.ollamaOfflineHintPrefix}{" "}
                         <code className="mac-code">
                           ollama pull qwen2.5:3b
                         </code>
@@ -963,15 +927,18 @@ export function SettingsView({
                 </Section>
 
                 <Section
-                  title="Probar limpieza"
+                  title={t.cleanup.trySectionTitle}
+                  disabled={!cleanupActive}
                   action={
                     <button
                       type="button"
                       className="mac-btn mac-btn--primary mac-btn--compact"
-                      disabled={testingCleanup || !sampleText.trim()}
+                      disabled={
+                        !cleanupActive || testingCleanup || !sampleText.trim()
+                      }
                       onClick={handleRunCleanupTest}
                     >
-                      {testingCleanup ? "Procesando…" : "Ejecutar prueba"}
+                      {testingCleanup ? t.cleanup.processing : t.cleanup.runTest}
                     </button>
                   }
                 >
@@ -979,14 +946,19 @@ export function SettingsView({
                     <textarea
                       className="mac-textarea"
                       rows={3}
+                      disabled={!cleanupActive}
                       value={sampleText}
-                      onChange={(e) => setSampleText(e.target.value)}
-                      aria-label="Texto de prueba para limpieza"
+                      placeholder={t.cleanup.samplePlaceholder}
+                      onChange={(e) => {
+                        setSampleEdited(true);
+                        setSampleText(e.target.value);
+                      }}
+                      aria-label={t.cleanup.sampleAria}
                     />
                     {sampleResult && (
                       <div className="mac-preview-box">
                         <div className="mac-preview-box__meta">
-                          <span>{SOURCE_LABELS[sampleResult.source]}</span>
+                          <span>{t.cleanup.sources[sampleResult.source]}</span>
                           <span className="mac-mono tabular">
                             {sampleResult.elapsed_ms} ms
                           </span>
@@ -1014,69 +986,70 @@ export function SettingsView({
                       className="mac-empty__icon"
                       aria-hidden="true"
                     />
-                    <h1 className="mac-empty__title">
-                      Todavía no hay dictados
-                    </h1>
+                    <h2 className="mac-empty__title">{t.history.emptyTitle}</h2>
                     <p className="mac-empty__text">
-                      Mantén pulsado{" "}
-                      <kbd className="mac-kbd mac-kbd--sm">
-                        {hotkeyOption.cap}
-                      </kbd>{" "}
-                      en cualquier aplicación o usa el botón de la barra
-                      lateral.
+                      {config.trigger_mode === "hold"
+                        ? t.history.emptyHintHold(hotkeyMeta.cap)
+                        : t.history.emptyHintToggle(hotkeyMeta.cap)}
                     </p>
                   </div>
                 ) : (
                   <Section
-                    title={`Sesión actual (${history.length})`}
+                    title={t.history.sessionCount(history.length)}
                     action={
                       <button
                         type="button"
                         className="mac-btn mac-btn--destructive mac-btn--compact"
                         onClick={onClearHistory}
                       >
-                        <Trash2 size={12} /> Limpiar
+                        <Trash2 size={12} /> {t.common.clear}
                       </button>
                     }
                   >
-                    {history.map((item) => (
-                      <article key={item.id} className="mac-row mac-row--stack">
-                        <div className="mac-history__meta">
-                          <div className="mac-history__info">
-                            <span className="mac-pill-tag">
-                              {SOURCE_LABELS[item.cleanup_source]}
-                            </span>
-                            <span className="mac-mono tabular">
-                              STT {item.metrics.stt_ms} ms · Limpieza{" "}
-                              {item.metrics.cleanup_ms} ms
-                            </span>
+                    {history.map((item) => {
+                      const processMs =
+                        item.metrics.stt_ms + item.metrics.cleanup_ms;
+                      return (
+                        <article
+                          key={item.id}
+                          className="mac-row mac-row--stack"
+                        >
+                          <div className="mac-history__meta">
+                            <div className="mac-history__info">
+                              <span className="mac-history__source">
+                                {t.cleanup.sources[item.cleanup_source]}
+                              </span>
+                              <span className="mac-mono tabular">
+                                {processMs} ms
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="mac-btn mac-btn--compact"
+                              onClick={() =>
+                                handleCopy(item.id, item.final_text)
+                              }
+                            >
+                              {copiedId === item.id ? (
+                                <>
+                                  <Check size={12} /> {t.common.copied}
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={12} /> {t.common.copy}
+                                </>
+                              )}
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            className="mac-btn mac-btn--compact"
-                            onClick={() =>
-                              handleCopy(item.id, item.final_text)
-                            }
-                          >
-                            {copiedId === item.id ? (
-                              <>
-                                <Check size={12} /> Copiado
-                              </>
-                            ) : (
-                              <>
-                                <Copy size={12} /> Copiar
-                              </>
-                            )}
-                          </button>
-                        </div>
-                        <p className="mac-history__final">{item.final_text}</p>
-                        {item.raw_text !== item.final_text && (
-                          <p className="mac-history__raw">
-                            Original: {item.raw_text}
-                          </p>
-                        )}
-                      </article>
-                    ))}
+                          <p className="mac-history__final">{item.final_text}</p>
+                          {item.raw_text !== item.final_text && (
+                            <p className="mac-history__raw">
+                              {t.history.originalPrefix} {item.raw_text}
+                            </p>
+                          )}
+                        </article>
+                      );
+                    })}
                   </Section>
                 )}
               </>
