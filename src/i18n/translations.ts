@@ -103,6 +103,11 @@ export interface TranslationDict {
     customSectionTitle: string;
     customFileLabel: string;
     dialogTitle: string;
+    deleteTooltip: (name: string, sizeMb: number) => string;
+    confirmDelete: string;
+    confirmDeleteAria: (name: string, sizeMb: number) => string;
+    confirmGroupAria: (name: string) => string;
+    deleting: string;
     catalog: Record<string, ModelCopy>;
   };
   cleanup: {
@@ -277,6 +282,11 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       customSectionTitle: "Custom Model",
       customFileLabel: "Local GGML file (.bin)",
       dialogTitle: "Select Whisper GGML file (.bin)",
+      deleteTooltip: (name, sizeMb) => `Delete ${name} (${sizeMb} MB)`,
+      confirmDelete: "Delete?",
+      confirmDeleteAria: (name, sizeMb) => `Confirm deleting ${name} (${sizeMb} MB)`,
+      confirmGroupAria: (name) => `Confirm deletion of ${name}`,
+      deleting: "Deleting…",
       catalog: {
         base: {
           name: "Whisper Base",
@@ -473,6 +483,11 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       customSectionTitle: "Modelo personalizado",
       customFileLabel: "Archivo GGML (.bin)",
       dialogTitle: "Seleccionar archivo GGML (.bin)",
+      deleteTooltip: (name, sizeMb) => `Eliminar ${name} (${sizeMb} MB)`,
+      confirmDelete: "¿Eliminar?",
+      confirmDeleteAria: (name, sizeMb) => `Confirmar eliminación de ${name} (${sizeMb} MB)`,
+      confirmGroupAria: (name) => `Confirmar eliminación de ${name}`,
+      deleting: "Eliminando…",
       catalog: {
         base: {
           name: "Whisper Base",

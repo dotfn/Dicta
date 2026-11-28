@@ -40,6 +40,14 @@ impl WhisperEngine {
         }
     }
 
+    pub fn invalidate_if_path(&self, path: &Path) {
+        if let Ok(mut guard) = self.loaded.lock() {
+            if guard.as_ref().is_some_and(|m| m.path == path) {
+                *guard = None;
+            }
+        }
+    }
+
     pub fn transcribe(
         &self,
         model_path: &Path,

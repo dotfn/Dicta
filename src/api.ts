@@ -8,6 +8,7 @@ import type {
   AppConfig,
   CleanupIntensity,
   CleanupResult,
+  DeleteModelResult,
   DictationRecord,
   ModelStatus,
   OllamaStatus,
@@ -47,7 +48,7 @@ let previewConfig: AppConfig = {
     previewParams()?.get("view") !== "onboarding",
 };
 
-const PREVIEW_MODELS: ModelStatus[] = [
+let previewModels: ModelStatus[] = [
   {
     spec: {
       id: "base",
@@ -58,9 +59,9 @@ const PREVIEW_MODELS: ModelStatus[] = [
       summary: "Fastest and lightweight.",
       recommended: false,
     },
-    installed: false,
+    installed: true,
     local_path: "~/Library/Application Support/ai.dotfn.dicta/models/ggml-base.bin",
-    actual_size_bytes: null,
+    actual_size_bytes: 147_951_465,
   },
   {
     spec: {
@@ -187,16 +188,56 @@ export const api = {
     return invoke<void>("clear_history");
   },
   listModels: async (): Promise<ModelStatus[]> => {
-    if (!isTauriRuntime()) return PREVIEW_MODELS;
+    if (!isTauriRuntime()) return previewModels.map((m) => ({ ...m }));
     return invoke<ModelStatus[]>("list_models");
   },
   downloadModel: async (modelId: string): Promise<string> => {
-    if (!isTauriRuntime()) return `/preview/${modelId}.bin`;
+    if (!isTauriRuntime()) {
+      previewModels = previewModels.map((m) =>
+        m.spec.id === modelId
+          ? { ...m, installed: true, actual_size_bytes: m.spec.size_mb * 1024 * 1024 }
+          : m,
+      );
+      previewConfig = { ...previewConfig, model_id: modelId, custom_model_path: null };
+      return `/preview/${modelId}.bin`;
+    }
     return invoke<string>("download_whisper_model", { modelId });
   },
   cancelModelDownload: async (): Promise<void> => {
     if (!isTauriRuntime()) return;
     return invoke<void>("cancel_model_download");
+  },
+  deleteModel: async (modelId: string): Promise<DeleteModelResult> => {
+    if (!isTauriRuntime()) {
+      const target = previewModels.find((m) => m.spec.id === modelId);
+      if (!target || !target.installed) {
+        throw new Error("Model is not downloaded");
+      }
+      const freed_bytes = target.actual_size_bytes ?? target.spec.size_mb * 1024 * 1024;
+      previewModels = previewModels.map((m) =>
+        m.spec.id === modelId ? { ...m, installed: false, actual_size_bytes: null } : m,
+      );
+      let switched_to_model_id: string | null = null;
+      if (!previewConfig.custom_model_path && previewConfig.model_id === modelId) {
+        const fallback =
+          previewModels.find((m) => m.installed && m.spec.recommended) ??
+          previewModels.find((m) => m.installed);
+        if (fallback) {
+          previewConfig = { ...previewConfig, model_id: fallback.spec.id };
+          switched_to_model_id = fallback.spec.id;
+        } else {
+          previewConfig = { ...previewConfig, model_id: "" };
+        }
+      }
+      return {
+        deleted_model_id: modelId,
+        freed_bytes,
+        switched_to_model_id,
+        config: { ...previewConfig },
+        models: previewModels.map((m) => ({ ...m })),
+      };
+    }
+    return invoke<DeleteModelResult>("delete_model", { modelId });
   },
   getPermissions: async (): Promise<PermissionsStatus> => {
     if (!isTauriRuntime()) {

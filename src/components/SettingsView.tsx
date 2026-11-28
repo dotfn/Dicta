@@ -71,6 +71,7 @@ interface SettingsViewProps {
   onRefreshOllama: () => Promise<void>;
   onDownloadModel: (modelId: string) => Promise<void>;
   onCancelDownload: () => Promise<void>;
+  onDeleteModel: (modelId: string) => Promise<void>;
   onClearHistory: () => Promise<void>;
   onReopenOnboarding: () => Promise<void>;
 }
@@ -122,6 +123,7 @@ export function SettingsView({
   onRefreshOllama,
   onDownloadModel,
   onCancelDownload,
+  onDeleteModel,
   onClearHistory,
   onReopenOnboarding,
 }: SettingsViewProps) {
@@ -136,6 +138,8 @@ export function SettingsView({
   const [checkingPerms, setCheckingPerms] = useState(false);
   const [checkingOllama, setCheckingOllama] = useState(false);
   const [requestingMic, setRequestingMic] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingModelId, setDeletingModelId] = useState<string | null>(null);
 
   // Keep default cleanup sample aligned with the active UI language until user edits it
   useEffect(() => {
@@ -145,7 +149,25 @@ export function SettingsView({
     }
   }, [lang, sampleEdited]);
 
+  // Dismiss inline model deletion confirmation on Escape or when leaving the Models tab
+  useEffect(() => {
+    if (tab !== "stt") {
+      setConfirmDeleteId(null);
+      return;
+    }
+    if (!confirmDeleteId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setConfirmDeleteId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tab, confirmDeleteId]);
+
   const isDownloading = downloadProgress?.status === "downloading";
+  const dictationBusy =
+    phase === "recording" || phase === "transcribing" || phase === "cleaning";
   const trafficLights = isTauriRuntime() && IS_MAC;
 
   const activeModel = models.find((m) => m.spec.id === config.model_id);
@@ -245,6 +267,16 @@ export function SettingsView({
       setSampleResult(res);
     } finally {
       setTestingCleanup(false);
+    }
+  };
+
+  const handleConfirmDeleteModel = async (modelId: string) => {
+    setDeletingModelId(modelId);
+    try {
+      await onDeleteModel(modelId);
+    } finally {
+      setDeletingModelId(null);
+      setConfirmDeleteId((curr) => (curr === modelId ? null : curr));
     }
   };
 
@@ -702,14 +734,19 @@ export function SettingsView({
                       isDownloading &&
                       downloadProgress?.model_id === item.spec.id;
                     const copy = t.models.catalog[item.spec.id];
+                    const modelName = copy?.name ?? item.spec.name;
+                    const confirmingDelete = confirmDeleteId === item.spec.id;
+                    const deletingThis = deletingModelId === item.spec.id;
+                    const deleteLabel = t.models.deleteTooltip(
+                      modelName,
+                      item.spec.size_mb,
+                    );
 
                     return (
                       <div key={item.spec.id} className="mac-row mac-row--model">
                         <div className="mac-row__text">
                           <div className="mac-model__head">
-                            <span className="mac-row__label">
-                              {copy?.name ?? item.spec.name}
-                            </span>
+                            <span className="mac-row__label">{modelName}</span>
                             {item.spec.recommended && (
                               <span className="mac-pill-tag">
                                 {t.models.recommended}
@@ -741,24 +778,79 @@ export function SettingsView({
 
                         <div className="mac-row__trailing">
                           {item.installed ? (
-                            selected ? (
-                              <span className="mac-status mac-status--ok">
-                                <Check size={14} /> {t.common.active}
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                className="mac-btn"
-                                onClick={() =>
-                                  onUpdateConfig({
-                                    ...config,
-                                    model_id: item.spec.id,
-                                    custom_model_path: null,
-                                  })
-                                }
+                            confirmingDelete ? (
+                              <div
+                                className="mac-inline-actions"
+                                role="group"
+                                aria-label={t.models.confirmGroupAria(modelName)}
                               >
-                                {t.common.use}
-                              </button>
+                                <button
+                                  type="button"
+                                  className="mac-btn"
+                                  disabled={deletingThis}
+                                  onClick={() => setConfirmDeleteId(null)}
+                                >
+                                  {t.common.cancel}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="mac-btn mac-btn--danger-solid"
+                                  aria-label={t.models.confirmDeleteAria(
+                                    modelName,
+                                    item.spec.size_mb,
+                                  )}
+                                  disabled={
+                                    deletingModelId !== null || dictationBusy
+                                  }
+                                  onClick={() =>
+                                    handleConfirmDeleteModel(item.spec.id)
+                                  }
+                                >
+                                  {deletingThis
+                                    ? t.models.deleting
+                                    : t.models.confirmDelete}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="mac-inline-actions">
+                                {selected ? (
+                                  <span className="mac-status mac-status--ok">
+                                    <Check size={14} /> {t.common.active}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="mac-btn"
+                                    disabled={deletingModelId !== null}
+                                    onClick={() => {
+                                      setConfirmDeleteId(null);
+                                      onUpdateConfig({
+                                        ...config,
+                                        model_id: item.spec.id,
+                                        custom_model_path: null,
+                                      });
+                                    }}
+                                  >
+                                    {t.common.use}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="mac-icon-btn mac-icon-btn--danger"
+                                  aria-label={deleteLabel}
+                                  title={deleteLabel}
+                                  disabled={
+                                    deletingModelId !== null ||
+                                    dictationBusy ||
+                                    activeDownload
+                                  }
+                                  onClick={() =>
+                                    setConfirmDeleteId(item.spec.id)
+                                  }
+                                >
+                                  <Trash2 size={14} aria-hidden="true" />
+                                </button>
+                              </div>
                             )
                           ) : activeDownload ? (
                             <button
@@ -772,8 +864,11 @@ export function SettingsView({
                             <button
                               type="button"
                               className="mac-btn"
-                              disabled={isDownloading}
-                              onClick={() => onDownloadModel(item.spec.id)}
+                              disabled={isDownloading || deletingModelId !== null}
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                onDownloadModel(item.spec.id);
+                              }}
                             >
                               <Download size={13} /> {t.common.download}
                             </button>

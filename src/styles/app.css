@@ -37,7 +37,7 @@ html.resizing * {
   --m-bg: #ffffff;
   --m-sidebar: #f3f3f5;
   --m-sidebar-solid: #f3f3f5;
-  --m-sidebar-border: rgba(0, 0, 0, 0.08);
+  --m-sidebar-border: rgba(0, 0, 0, 0.09);
   --m-group: rgba(0, 0, 0, 0.035);
   --m-group-border: rgba(0, 0, 0, 0.07);
   --m-elevated: #ffffff;
@@ -58,13 +58,15 @@ html.resizing * {
   --m-green-soft: rgba(18, 99, 61, 0.11);
   --m-red: #c41d1d;
   --m-red-fill: #d70015;
+  --m-red-solid: #c41d1d;
+  --m-red-solid-hover: #a61717;
+  --m-red-soft: rgba(196, 29, 29, 0.08);
+  --m-red-border: rgba(196, 29, 29, 0.62);
   --m-orange: #9a4700;
   --m-glass: rgba(255, 255, 255, 0.82);
   --m-glass-border: rgba(0, 0, 0, 0.34);
   --m-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9),
     0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 16px rgba(0, 0, 0, 0.07);
-  --m-panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.04),
-    0 8px 24px rgba(0, 0, 0, 0.06);
   --m-knob-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.14),
     0 2px 5px rgba(0, 0, 0, 0.2);
   --m-sheet-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14),
@@ -92,8 +94,8 @@ html.resizing * {
 
 .dark .mac-app {
   --m-bg: #1e1e20;
-  --m-sidebar: #28282b;
-  --m-sidebar-solid: #28282b;
+  --m-sidebar: #262629;
+  --m-sidebar-solid: #262629;
   --m-sidebar-border: rgba(255, 255, 255, 0.09);
   --m-group: rgba(255, 255, 255, 0.05);
   --m-group-border: rgba(255, 255, 255, 0.08);
@@ -115,27 +117,31 @@ html.resizing * {
   --m-green-soft: rgba(48, 209, 88, 0.16);
   --m-red: #ff827a;
   --m-red-fill: #d70015;
+  --m-red-solid: #c41d1d;
+  --m-red-solid-hover: #a61717;
+  --m-red-soft: rgba(255, 69, 58, 0.14);
+  --m-red-border: rgba(255, 130, 122, 0.62);
   --m-orange: #ffaa33;
   --m-glass: rgba(255, 255, 255, 0.1);
   --m-glass-border: rgba(255, 255, 255, 0.32);
   --m-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12),
     0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 16px rgba(0, 0, 0, 0.25);
-  --m-panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.2),
-    0 8px 24px rgba(0, 0, 0, 0.25);
   --m-knob-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.3),
     0 2px 5px rgba(0, 0, 0, 0.4);
   --m-sheet-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14),
     0 24px 60px rgba(0, 0, 0, 0.6);
 }
 
+/* En macOS nativo (.vibrant), el sidebar deja pasar el material NSVisualEffectView(.sidebar)
+   a altura completa hasta detrás de los semáforos, mientras el panel derecho permanece sólido. */
 html.vibrant .mac-app {
-  --m-bg: rgba(255, 255, 255, 0.64);
-  --m-sidebar: rgba(255, 255, 255, 0.5);
+  background: transparent;
+  --m-sidebar: transparent;
 }
 
 html.vibrant.dark .mac-app {
-  --m-bg: rgba(24, 24, 26, 0.64);
-  --m-sidebar: rgba(255, 255, 255, 0.07);
+  background: transparent;
+  --m-sidebar: transparent;
 }
 
 .mac-app *,
@@ -169,6 +175,7 @@ html.vibrant.dark .mac-app {
   flex: 1;
   display: grid;
   place-items: center;
+  background: var(--m-bg);
 }
 
 .mac-loading__title {
@@ -194,18 +201,20 @@ html.vibrant.dark .mac-app {
   background-clip: padding-box;
 }
 
-/* ───────────── Barra lateral flotante ───────────── */
+/* ───────────── Barra lateral full-bleed (macOS NavigationSplitView) ───────────── */
 
 .mac-sidebar {
   display: flex;
   flex-direction: column;
   flex: none;
   width: 224px;
-  margin: 8px 0 8px 8px;
-  border-radius: 18px;
+  height: 100%;
+  margin: 0;
+  border-radius: 0;
   background: var(--m-sidebar);
-  border: 0.5px solid var(--m-sidebar-border);
-  box-shadow: var(--m-panel-shadow);
+  border: 0;
+  border-right: 1px solid var(--m-sidebar-border);
+  box-shadow: none;
   overflow: hidden;
   z-index: 30;
 }
@@ -224,7 +233,7 @@ html.vibrant.dark .mac-app {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 8px 8px;
+  padding: 0 10px 10px;
 }
 
 .mac-nav__brand {
@@ -248,7 +257,7 @@ html.vibrant.dark .mac-app {
   height: 32px;
   padding: 0 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
   text-align: left;
   font-weight: 500;
@@ -308,7 +317,7 @@ html.vibrant.dark .mac-app {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 8px 8px;
+  padding: 10px 10px 12px;
   border-top: 1px solid var(--m-sep);
 }
 
@@ -320,6 +329,7 @@ html.vibrant.dark .mac-app {
   flex-direction: column;
   flex: 1;
   min-width: 0;
+  background: var(--m-bg);
 }
 
 .mac-toolbar {
@@ -811,6 +821,47 @@ html.vibrant.dark .mac-app {
   color: var(--m-red);
 }
 
+.mac-app .mac-btn--danger-solid {
+  background: var(--m-red-solid);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.mac-app .mac-btn--danger-solid:hover:not(:disabled) {
+  background: var(--m-red-solid-hover);
+  filter: none;
+}
+
+.mac-app .mac-icon-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--m-control-border);
+  background: var(--m-control);
+  box-shadow: var(--m-control-shadow);
+  color: var(--m-text-2);
+  transition:
+    color 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.mac-app .mac-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mac-app .mac-icon-btn--danger:hover:not(:disabled),
+.mac-app .mac-icon-btn--danger:focus-visible:not(:disabled) {
+  color: var(--m-red);
+  border-color: var(--m-red-border);
+  background: var(--m-red-soft);
+}
+
 .mac-select {
   height: 28px;
   padding: 0 28px 0 12px;
@@ -1075,7 +1126,7 @@ html.vibrant.dark .mac-app {
     left: 0;
     width: min(260px, 84%);
     background: var(--m-sidebar-solid);
-    transform: translateX(calc(-100% - 16px));
+    transform: translateX(-100%);
     visibility: hidden;
     transition:
       transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),

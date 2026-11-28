@@ -7,7 +7,7 @@ pub mod pipeline;
 use crate::config::{AppConfig, CleanupIntensity, HudIdleMode, ResolvedUiLanguage, TriggerMode};
 use crate::hotkey::{GlobalHotkeyManager, HotkeyEvent};
 use crate::macos::{PermissionsStatus, SystemLocaleInfo};
-use crate::models::ModelStatus;
+use crate::models::{DeleteModelResult, ModelStatus};
 use crate::pipeline::capture::{evaluate_speech_gate, AudioCapturer, SpeechGateDecision};
 use crate::pipeline::cleanup::{
     check_ollama_status, clean_transcript, CleanupResult, CleanupSource, OllamaStatus,
@@ -176,6 +176,11 @@ impl Drop for ProcessingGuard {
     }
 }
 
+pub struct ActiveDownload {
+    pub model_id: String,
+    pub cancel: Arc<AtomicBool>,
+}
+
 pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub config_path: PathBuf,
@@ -186,7 +191,7 @@ pub struct AppState {
     pub hud_vis_gen: Arc<AtomicU64>,
     pub history: Arc<Mutex<VecDeque<DictationRecord>>>,
     pub last_injection: Arc<Mutex<Option<LastInjection>>>,
-    pub download_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    pub active_download: Arc<Mutex<Option<ActiveDownload>>>,
     pub hotkey_manager: Mutex<Option<Arc<GlobalHotkeyManager>>>,
 }
 
@@ -864,8 +869,11 @@ async fn download_whisper_model(
     model_id: String,
 ) -> Result<String, String> {
     let cancel_flag = Arc::new(AtomicBool::new(false));
-    if let Ok(mut guard) = state.download_cancel.lock() {
-        *guard = Some(Arc::clone(&cancel_flag));
+    if let Ok(mut guard) = state.active_download.lock() {
+        *guard = Some(ActiveDownload {
+            model_id: model_id.clone(),
+            cancel: Arc::clone(&cancel_flag),
+        });
     }
 
     let models_dir = state.models_dir.clone();
@@ -874,7 +882,7 @@ async fn download_whisper_model(
         models::download_model(app.clone(), models_dir, model_id.clone(), cancel_flag, ui_lang)
             .await;
 
-    if let Ok(mut guard) = state.download_cancel.lock() {
+    if let Ok(mut guard) = state.active_download.lock() {
         *guard = None;
     }
 
@@ -895,11 +903,52 @@ async fn download_whisper_model(
 
 #[tauri::command]
 fn cancel_model_download(state: State<'_, AppState>) {
-    if let Ok(guard) = state.download_cancel.lock() {
-        if let Some(flag) = guard.as_ref() {
-            flag.store(true, Ordering::Relaxed);
+    if let Ok(guard) = state.active_download.lock() {
+        if let Some(active) = guard.as_ref() {
+            active.cancel.store(true, Ordering::Relaxed);
         }
     }
+}
+
+#[tauri::command]
+fn delete_model(
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<DeleteModelResult, String> {
+    let ui_lang = state.resolved_ui_language();
+    let pipeline_busy = matches!(
+        state.current_phase(),
+        PipelinePhase::Recording | PipelinePhase::Transcribing | PipelinePhase::Cleaning
+    );
+    let active_download_id = state
+        .active_download
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|d| d.model_id.clone()));
+
+    let mut cfg = state.snapshot_config();
+    let result = models::delete_model_and_reconcile(
+        &state.models_dir,
+        &state.config_path,
+        &mut cfg,
+        &model_id,
+        active_download_id.as_deref(),
+        pipeline_busy,
+        ui_lang,
+        |target_path, was_active| {
+            if was_active {
+                state.whisper.invalidate_cache();
+            } else {
+                state.whisper.invalidate_if_path(target_path);
+            }
+        },
+    )?;
+
+    if let Ok(mut guard) = state.config.write() {
+        *guard = result.config.clone();
+    }
+
+    Ok(result)
 }
 
 #[tauri::command]
@@ -1143,7 +1192,7 @@ pub fn run() {
                 hud_vis_gen: Arc::new(AtomicU64::new(0)),
                 history: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_HISTORY))),
                 last_injection: Arc::new(Mutex::new(None)),
-                download_cancel: Arc::new(Mutex::new(None)),
+                active_download: Arc::new(Mutex::new(None)),
                 hotkey_manager: Mutex::new(Some(hotkey_mgr)),
             };
 
@@ -1182,6 +1231,7 @@ pub fn run() {
             list_models,
             download_whisper_model,
             cancel_model_download,
+            delete_model,
             get_permissions,
             request_accessibility_permission,
             request_microphone_permission,

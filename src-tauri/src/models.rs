@@ -1,9 +1,9 @@
-use crate::config::ResolvedUiLanguage;
+use crate::config::{AppConfig, ResolvedUiLanguage};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
@@ -25,6 +25,15 @@ pub struct ModelStatus {
     pub installed: bool,
     pub local_path: String,
     pub actual_size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteModelResult {
+    pub deleted_model_id: String,
+    pub freed_bytes: u64,
+    pub switched_to_model_id: Option<String>,
+    pub config: AppConfig,
+    pub models: Vec<ModelStatus>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -251,4 +260,399 @@ pub async fn download_model(
     );
 
     Ok(final_path)
+}
+
+/// Resolves a catalog model ID to its safe file path strictly inside `models_dir`.
+/// Rejects unknown IDs and any path traversal attempts.
+pub fn resolve_catalog_model_path(
+    models_dir: &Path,
+    model_id: &str,
+    lang: ResolvedUiLanguage,
+) -> Result<(ModelSpec, PathBuf), String> {
+    let spec = find_spec(model_id).ok_or_else(|| match lang {
+        ResolvedUiLanguage::En => format!("Unknown model: {model_id}"),
+        ResolvedUiLanguage::Es => format!("Modelo desconocido: {model_id}"),
+    })?;
+
+    // Defense in depth: ensure catalog filename is a single normal path segment.
+    let mut comps = Path::new(&spec.filename).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => {}
+        _ => {
+            return Err(match lang {
+                ResolvedUiLanguage::En => "Invalid model filename".to_string(),
+                ResolvedUiLanguage::Es => "Nombre de archivo de modelo no válido".to_string(),
+            });
+        }
+    }
+
+    let target_path = models_dir.join(&spec.filename);
+    if target_path.parent() != Some(models_dir) {
+        return Err(match lang {
+            ResolvedUiLanguage::En => "Invalid model path".to_string(),
+            ResolvedUiLanguage::Es => "Ruta de modelo no válida".to_string(),
+        });
+    }
+
+    Ok((spec, target_path))
+}
+
+/// Validates preconditions and deletes a downloaded catalog model `.bin` from `models_dir`.
+/// Calls `before_remove` with the resolved path before unlinking (used to drop a loaded
+/// WhisperContext / mmap handle cleanly). Updates `config` (and saves it to `config_path`)
+/// when the deleted model was the active catalog model.
+#[allow(clippy::too_many_arguments)]
+pub fn delete_model_and_reconcile<F>(
+    models_dir: &Path,
+    config_path: &Path,
+    config: &mut AppConfig,
+    model_id: &str,
+    active_download_id: Option<&str>,
+    pipeline_busy: bool,
+    lang: ResolvedUiLanguage,
+    before_remove: F,
+) -> Result<DeleteModelResult, String>
+where
+    F: FnOnce(&Path, bool),
+{
+    if pipeline_busy {
+        return Err(match lang {
+            ResolvedUiLanguage::En => {
+                "Cannot delete a model while dictation is in progress".to_string()
+            }
+            ResolvedUiLanguage::Es => {
+                "No se puede eliminar un modelo durante un dictado activo".to_string()
+            }
+        });
+    }
+
+    if active_download_id == Some(model_id) {
+        return Err(match lang {
+            ResolvedUiLanguage::En => {
+                "Cannot delete a model while it is downloading".to_string()
+            }
+            ResolvedUiLanguage::Es => {
+                "No se puede eliminar un modelo mientras se está descargando".to_string()
+            }
+        });
+    }
+
+    let (spec, target_path) = resolve_catalog_model_path(models_dir, model_id, lang)?;
+
+    let meta = fs::symlink_metadata(&target_path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            match lang {
+                ResolvedUiLanguage::En => "This model is not downloaded".to_string(),
+                ResolvedUiLanguage::Es => "Este modelo no está descargado".to_string(),
+            }
+        } else {
+            match lang {
+                ResolvedUiLanguage::En => format!("Could not inspect model file: {e}"),
+                ResolvedUiLanguage::Es => format!("No se pudo leer el archivo del modelo: {e}"),
+            }
+        }
+    })?;
+
+    let freed_bytes = meta.len();
+    let using_custom = config
+        .custom_model_path
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|p| !p.is_empty());
+    let was_active = !using_custom && config.model_id == spec.id;
+
+    // Release any in-memory WhisperContext referencing this file before removing it from disk.
+    before_remove(&target_path, was_active);
+
+    fs::remove_file(&target_path).map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not delete model file: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo eliminar el archivo del modelo: {e}"),
+    })?;
+
+    // Also remove any stale `.part` file for this model (safe because it is not downloading).
+    let part_path = models_dir.join(format!("{}.part", spec.filename));
+    if part_path.exists() {
+        let _ = fs::remove_file(&part_path);
+    }
+
+    let models = list_models_status(models_dir);
+    let mut switched_to_model_id = None;
+
+    if was_active {
+        let fallback = models
+            .iter()
+            .find(|m| m.installed && m.spec.recommended)
+            .or_else(|| models.iter().find(|m| m.installed));
+
+        if let Some(next) = fallback {
+            config.model_id = next.spec.id.clone();
+            switched_to_model_id = Some(next.spec.id.clone());
+        } else {
+            config.model_id.clear();
+        }
+        config.save(config_path)?;
+    }
+
+    Ok(DeleteModelResult {
+        deleted_model_id: spec.id,
+        freed_bytes,
+        switched_to_model_id,
+        config: config.clone(),
+        models,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use uuid::Uuid;
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dicta-models-test-{label}-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn write_dummy_model(models_dir: &Path, model_id: &str, bytes: usize) -> PathBuf {
+        let spec = find_spec(model_id).expect("known spec");
+        let path = models_dir.join(&spec.filename);
+        fs::write(&path, vec![0xAB; bytes]).expect("write dummy model");
+        path
+    }
+
+    #[test]
+    fn deletes_downloaded_model_and_preserves_active_config_when_inactive() {
+        let root = make_temp_dir("delete-inactive");
+        let models_dir = root.join("models");
+        let config_path = root.join("config.json");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        let base_path = write_dummy_model(&models_dir, "base", 1_200_000);
+        let small_path = write_dummy_model(&models_dir, "small", 1_500_000);
+
+        let mut cfg = AppConfig {
+            model_id: "small".to_string(),
+            ..Default::default()
+        };
+
+        let unloaded = Cell::new(false);
+        let res = delete_model_and_reconcile(
+            &models_dir,
+            &config_path,
+            &mut cfg,
+            "base",
+            None,
+            false,
+            ResolvedUiLanguage::En,
+            |path, was_active| {
+                assert_eq!(path, base_path);
+                assert!(!was_active);
+                unloaded.set(true);
+            },
+        )
+        .expect("delete inactive model");
+
+        assert!(unloaded.get());
+        assert!(!base_path.exists());
+        assert!(small_path.exists());
+        assert_eq!(res.deleted_model_id, "base");
+        assert_eq!(res.freed_bytes, 1_200_000);
+        assert_eq!(res.switched_to_model_id, None);
+        assert_eq!(cfg.model_id, "small");
+        assert!(res
+            .models
+            .iter()
+            .any(|m| m.spec.id == "small" && m.installed));
+        assert!(res
+            .models
+            .iter()
+            .any(|m| m.spec.id == "base" && !m.installed));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_unknown_id_and_path_traversal() {
+        let root = make_temp_dir("traversal");
+        let models_dir = root.join("models");
+        let config_path = root.join("config.json");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        // Sensitive file outside models_dir that traversal attempts target
+        let outside_file = root.join("secret.bin");
+        fs::write(&outside_file, b"keep-me").unwrap();
+
+        let mut cfg = AppConfig::default();
+
+        for bad_id in [
+            "../secret.bin",
+            "../../etc/passwd",
+            "small/../../secret.bin",
+            "/tmp/ggml-small.bin",
+            "nonexistent",
+            "",
+        ] {
+            let err_en = delete_model_and_reconcile(
+                &models_dir,
+                &config_path,
+                &mut cfg,
+                bad_id,
+                None,
+                false,
+                ResolvedUiLanguage::En,
+                |_, _| panic!("must not reach before_remove for invalid id"),
+            )
+            .expect_err("must reject invalid model id");
+            assert!(err_en.contains("Unknown model"), "unexpected error: {err_en}");
+
+            let err_es = delete_model_and_reconcile(
+                &models_dir,
+                &config_path,
+                &mut cfg,
+                bad_id,
+                None,
+                false,
+                ResolvedUiLanguage::Es,
+                |_, _| panic!("must not reach before_remove for invalid id"),
+            )
+            .expect_err("must reject invalid model id in ES");
+            assert!(
+                err_es.contains("Modelo desconocido"),
+                "unexpected error: {err_es}"
+            );
+        }
+
+        assert!(outside_file.exists(), "outside file must never be touched");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_delete_while_downloading_or_dictating() {
+        let root = make_temp_dir("busy-guards");
+        let models_dir = root.join("models");
+        let config_path = root.join("config.json");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        let small_path = write_dummy_model(&models_dir, "small", 1_100_000);
+        let mut cfg = AppConfig {
+            model_id: "small".to_string(),
+            ..Default::default()
+        };
+
+        let err_dl = delete_model_and_reconcile(
+            &models_dir,
+            &config_path,
+            &mut cfg,
+            "small",
+            Some("small"),
+            false,
+            ResolvedUiLanguage::Es,
+            |_, _| panic!("must not unload while downloading"),
+        )
+        .expect_err("must reject deleting downloading model");
+        assert!(err_dl.contains("descargando"));
+        assert!(small_path.exists());
+
+        let err_busy = delete_model_and_reconcile(
+            &models_dir,
+            &config_path,
+            &mut cfg,
+            "small",
+            None,
+            true,
+            ResolvedUiLanguage::En,
+            |_, _| panic!("must not unload while dictating"),
+        )
+        .expect_err("must reject deleting while dictation is active");
+        assert!(err_busy.contains("dictation is in progress"));
+        assert!(small_path.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleting_active_model_switches_to_another_installed_model_and_persists_config() {
+        let root = make_temp_dir("active-fallback");
+        let models_dir = root.join("models");
+        let config_path = root.join("config.json");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        let _base_path = write_dummy_model(&models_dir, "base", 1_200_000);
+        let small_path = write_dummy_model(&models_dir, "small", 1_500_000);
+
+        let mut cfg = AppConfig {
+            model_id: "small".to_string(),
+            ..Default::default()
+        };
+
+        let saw_active = Cell::new(false);
+        let res = delete_model_and_reconcile(
+            &models_dir,
+            &config_path,
+            &mut cfg,
+            "small",
+            None,
+            false,
+            ResolvedUiLanguage::En,
+            |_path, was_active| {
+                saw_active.set(was_active);
+            },
+        )
+        .expect("delete active model with fallback");
+
+        assert!(saw_active.get());
+        assert!(!small_path.exists());
+        assert_eq!(res.switched_to_model_id.as_deref(), Some("base"));
+        assert_eq!(cfg.model_id, "base");
+        assert_eq!(res.config.model_id, "base");
+
+        // Verify persisted config on disk
+        let reloaded = AppConfig::load(&config_path);
+        assert_eq!(reloaded.model_id, "base");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleting_only_installed_model_leaves_clean_empty_model_state() {
+        let root = make_temp_dir("active-only");
+        let models_dir = root.join("models");
+        let config_path = root.join("config.json");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        let small_path = write_dummy_model(&models_dir, "small", 1_500_000);
+        let mut cfg = AppConfig {
+            model_id: "small".to_string(),
+            ..Default::default()
+        };
+
+        let saw_active = Cell::new(false);
+        let res = delete_model_and_reconcile(
+            &models_dir,
+            &config_path,
+            &mut cfg,
+            "small",
+            None,
+            false,
+            ResolvedUiLanguage::Es,
+            |_path, was_active| {
+                saw_active.set(was_active);
+            },
+        )
+        .expect("delete sole installed model");
+
+        assert!(saw_active.get());
+        assert!(!small_path.exists());
+        assert_eq!(res.switched_to_model_id, None);
+        assert!(cfg.model_id.is_empty());
+        assert!(res.config.model_id.is_empty());
+        assert!(!cfg.resolved_model_path(&models_dir).exists());
+        assert!(res.models.iter().all(|m| !m.installed));
+
+        let reloaded = AppConfig::load(&config_path);
+        assert!(reloaded.model_id.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

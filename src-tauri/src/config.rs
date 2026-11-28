@@ -227,7 +227,11 @@ impl AppConfig {
                 return PathBuf::from(trimmed);
             }
         }
-        crate::models::model_file_path(models_dir, &self.model_id)
+        let id = self.model_id.trim();
+        if id.is_empty() {
+            return models_dir.join("__no_model_selected__");
+        }
+        crate::models::model_file_path(models_dir, id)
     }
 }
 

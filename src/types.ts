@@ -98,6 +98,14 @@ export interface ModelStatus {
   actual_size_bytes: number | null;
 }
 
+export interface DeleteModelResult {
+  deleted_model_id: string;
+  freed_bytes: number;
+  switched_to_model_id: string | null;
+  config: AppConfig;
+  models: ModelStatus[];
+}
+
 export interface DownloadProgressEvent {
   model_id: string;
   downloaded_bytes: number;

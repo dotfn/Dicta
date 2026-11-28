@@ -274,6 +274,21 @@ export function App() {
     setDownloadProgress(null);
   };
 
+  const handleDeleteModel = async (modelId: string) => {
+    setBannerError(null);
+    try {
+      const res = await api.deleteModel(modelId);
+      setConfig(res.config);
+      setModels(res.models);
+    } catch (err) {
+      setBannerError(String(err));
+      await Promise.all([
+        refreshModels().catch(() => {}),
+        api.getConfig().then(setConfig).catch(() => {}),
+      ]);
+    }
+  };
+
   const handleClearHistory = async () => {
     await api.clearHistory();
     setHistory([]);
@@ -332,6 +347,7 @@ export function App() {
       onRefreshOllama={refreshOllama}
       onDownloadModel={handleDownloadModel}
       onCancelDownload={handleCancelDownload}
+      onDeleteModel={handleDeleteModel}
       onClearHistory={handleClearHistory}
       onReopenOnboarding={() =>
         handleUpdateConfig({ ...config, onboarding_completed: false })
