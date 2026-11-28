@@ -63,7 +63,7 @@ pnpm install
 pnpm tauri:dev
 
 # Compilar bundle local con firma estable (recomendado en desarrollo macOS)
-pnpm build:local
+pnpm build:signed   # alias: pnpm build:local
 
 # Compilar bundle distribuible (.app y .dmg)
 pnpm tauri:build
@@ -76,10 +76,21 @@ CI=true pnpm tauri:build
 
 Cuando se compila sin certificado, macOS firma el bundle en modo *ad-hoc* y ata el *Designated Requirement* al `cdhash` del binario: cada rebuild cambia el hash y macOS invalida el permiso de Accesibilidad.
 
-`pnpm build:local` ejecuta [`scripts/build-local.sh`](./scripts/build-local.sh), que:
+`pnpm build:signed` (alias `pnpm build:local`) ejecuta [`scripts/build-local.sh`](./scripts/build-local.sh), que:
 1. Usa `APPLE_SIGNING_IDENTITY` si está definida en el entorno, o autodetecta dinámicamente una identidad válida en tu Llavero (`Developer ID Application` → `dicta Local Dev` → `Apple Development`).
 2. Compila `dicta.app`, limpia atributos extendidos (`xattr -cr`) y firma el bundle con `src-tauri/Entitlements.plist` (`audio-input` + `apple-events`) y `--options runtime --timestamp=none`, fijando el *Designated Requirement* al certificado + `ai.dotfn.dicta` (sin `cdhash`).
 3. Verifica la firma con `codesign --verify --deep --strict` y `codesign -dr -`.
+
+Para comprobarlo a mano después de compilar:
+
+```bash
+APP=src-tauri/target/release/bundle/macos/dicta.app
+codesign -dv --verbose=4 "$APP"
+codesign -d -r- "$APP"
+spctl -a -vv "$APP"
+```
+
+El *Designated Requirement* debe incluir `identifier "ai.dotfn.dicta"` y el CN del certificado, y **no** `cdhash`. Eso es lo que conserva la autorización de Accesibilidad entre rebuilds.
 
 Al pasar por primera vez de una compilación ad-hoc a una firmada con certificado estable, macOS pedirá re-autorizar Accesibilidad **una sola vez**; a partir de ahí el permiso se conserva entre rebuilds locales. Si no hay ningún certificado instalado en el Llavero, el script avisa y cae a firma ad-hoc sin fallar.
 

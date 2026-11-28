@@ -49,16 +49,23 @@ if [[ ! -d "$APP_PATH" ]]; then
   exit 1
 fi
 
+# Tauri only signs the bundle when a signing identity is configured; without one the
+# binary keeps the linker's ad-hoc signature, which has no sealed resources and fails
+# `codesign --verify --strict`. Apply an explicit signature in both cases: stable cert
+# locally, ad-hoc fallback for CI / machines without a Keychain identity.
+xattr -cr "$APP_PATH"
+SIGN_ARGS=(
+  --force
+  --deep
+  --options runtime
+  --timestamp=none
+  --entitlements "$ENTITLEMENTS_PATH"
+)
+
 if [[ -n "$SIGNING_IDENTITY" ]]; then
-  xattr -cr "$APP_PATH"
-  codesign \
-    --force \
-    --deep \
-    --options runtime \
-    --timestamp=none \
-    --entitlements "$ENTITLEMENTS_PATH" \
-    --sign "$SIGNING_IDENTITY" \
-    "$APP_PATH"
+  codesign "${SIGN_ARGS[@]}" --sign "$SIGNING_IDENTITY" "$APP_PATH"
+else
+  codesign "${SIGN_ARGS[@]}" --sign - "$APP_PATH"
 fi
 
 echo "[dicta] Verificando firma del bundle..."
