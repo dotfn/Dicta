@@ -2,14 +2,101 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
+pub const MIN_RECORDING_DURATION_MS: u64 = 250;
+/// 100ms frame at 16 kHz used for windowed speech-energy detection.
+const ENERGY_FRAME_SAMPLES: usize = 1_600;
+/// Thresholds calibrated so ambient MacBook/USB mic floor (~0.0002–0.003 RMS) and
+/// brief key-release clicks are rejected, while soft normal speech passes reliably.
+pub const SILENCE_FRAME_RMS_THRESHOLD: f32 = 0.0060;
+pub const SILENCE_PEAK_THRESHOLD: f32 = 0.018;
+const CAPTURE_IPC_TIMEOUT: Duration = Duration::from_secs(4);
 
 pub struct CapturedAudio {
     pub samples_16k: Vec<f32>,
     pub duration_ms: u64,
     pub input_device_name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AudioSpeechMetrics {
+    pub duration_ms: u64,
+    pub peak: f32,
+    pub max_frame_rms: f32,
+    pub overall_rms: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeechGateDecision {
+    Proceed,
+    TooShort,
+    Silence,
+}
+
+pub fn analyze_speech_energy(samples_16k: &[f32], duration_ms: u64) -> AudioSpeechMetrics {
+    if samples_16k.is_empty() {
+        return AudioSpeechMetrics {
+            duration_ms,
+            peak: 0.0,
+            max_frame_rms: 0.0,
+            overall_rms: 0.0,
+        };
+    }
+
+    let mut peak = 0.0f32;
+    let mut total_sq = 0.0f64;
+    for &s in samples_16k {
+        let a = s.abs();
+        if a > peak {
+            peak = a;
+        }
+        total_sq += f64::from(s) * f64::from(s);
+    }
+    let overall_rms = (total_sq / samples_16k.len() as f64).sqrt() as f32;
+
+    let frame_len = ENERGY_FRAME_SAMPLES.min(samples_16k.len());
+    let hop = (frame_len / 2).max(1);
+    let mut max_frame_rms = 0.0f32;
+    let mut start = 0;
+    while start < samples_16k.len() {
+        let end = (start + frame_len).min(samples_16k.len());
+        let slice = &samples_16k[start..end];
+        let sq: f64 = slice.iter().map(|&x| f64::from(x) * f64::from(x)).sum();
+        let rms = (sq / slice.len() as f64).sqrt() as f32;
+        if rms > max_frame_rms {
+            max_frame_rms = rms;
+        }
+        if end == samples_16k.len() {
+            break;
+        }
+        start += hop;
+    }
+
+    AudioSpeechMetrics {
+        duration_ms,
+        peak,
+        max_frame_rms,
+        overall_rms,
+    }
+}
+
+/// Gate executed before Whisper/Ollama to avoid burning STT/LLM cycles or flashing
+/// "Transcribiendo" on accidental taps or silent recordings.
+pub fn evaluate_speech_gate(samples_16k: &[f32], duration_ms: u64) -> SpeechGateDecision {
+    if duration_ms < MIN_RECORDING_DURATION_MS {
+        return SpeechGateDecision::TooShort;
+    }
+    if samples_16k.is_empty() {
+        return SpeechGateDecision::Silence;
+    }
+    let metrics = analyze_speech_energy(samples_16k, duration_ms);
+    if metrics.max_frame_rms < SILENCE_FRAME_RMS_THRESHOLD || metrics.peak < SILENCE_PEAK_THRESHOLD
+    {
+        return SpeechGateDecision::Silence;
+    }
+    SpeechGateDecision::Proceed
 }
 
 struct ActiveCapture {
@@ -80,8 +167,11 @@ impl AudioCapturer {
                                     .map(|g| g.clone())
                                     .unwrap_or_default();
                                 let mono = downmix_to_mono(&raw, cap.channels);
-                                let samples_16k =
-                                    resample_linear(&mono, cap.source_sample_rate, TARGET_SAMPLE_RATE);
+                                let samples_16k = resample_linear(
+                                    &mono,
+                                    cap.source_sample_rate,
+                                    TARGET_SAMPLE_RATE,
+                                );
                                 Ok(CapturedAudio {
                                     samples_16k,
                                     duration_ms,
@@ -114,8 +204,8 @@ impl AudioCapturer {
             .send(CaptureCommand::Start(reply_tx))
             .map_err(|_| "El hilo de captura de audio no respondió".to_string())?;
         reply_rx
-            .recv()
-            .map_err(|_| "Sin respuesta al iniciar el micrófono".to_string())?
+            .recv_timeout(CAPTURE_IPC_TIMEOUT)
+            .map_err(|_| "Tiempo de espera agotado al abrir el micrófono".to_string())?
     }
 
     pub fn stop(&self) -> Result<CapturedAudio, String> {
@@ -124,8 +214,8 @@ impl AudioCapturer {
             .send(CaptureCommand::Stop(reply_tx))
             .map_err(|_| "El hilo de captura de audio no respondió".to_string())?;
         reply_rx
-            .recv()
-            .map_err(|_| "Sin respuesta al detener el micrófono".to_string())?
+            .recv_timeout(CAPTURE_IPC_TIMEOUT)
+            .map_err(|_| "Tiempo de espera agotado al detener el micrófono".to_string())?
     }
 
     pub fn cancel(&self) {
@@ -174,7 +264,8 @@ fn start_stream(level: Arc<AtomicU32>) -> Result<ActiveCapture, String> {
         SampleFormat::I16 => device.build_input_stream(
             &config,
             move |data: &[i16], _| {
-                let converted: Vec<f32> = data.iter().map(|&s| s as f32 / i16::MAX as f32).collect();
+                let converted: Vec<f32> =
+                    data.iter().map(|&s| s as f32 / i16::MAX as f32).collect();
                 push_samples(&converted, &samples_cb, &level_cb);
             },
             err_fn,
@@ -282,5 +373,57 @@ mod tests {
         assert_eq!(out.len(), 160);
         assert!((out[0] - 0.0).abs() < 1e-6);
         assert!((out[80] - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn speech_gate_rejects_short_tap() {
+        let speech = vec![0.12f32; 3_200];
+        assert_eq!(
+            evaluate_speech_gate(&speech, 180),
+            SpeechGateDecision::TooShort
+        );
+    }
+
+    #[test]
+    fn speech_gate_rejects_silence_and_room_noise_and_single_click() {
+        // Pure digital silence for 1.5 seconds
+        let silence = vec![0.0f32; 24_000];
+        assert_eq!(
+            evaluate_speech_gate(&silence, 1_500),
+            SpeechGateDecision::Silence
+        );
+
+        // Typical quiet room mic noise floor (~0.002 amplitude)
+        let ambient: Vec<f32> = (0..24_000)
+            .map(|i| if i % 2 == 0 { 0.002 } else { -0.002 })
+            .collect();
+        assert_eq!(
+            evaluate_speech_gate(&ambient, 1_500),
+            SpeechGateDecision::Silence
+        );
+
+        // Single brief key-release click inside an otherwise silent recording
+        let mut click = vec![0.0005f32; 24_000];
+        for s in &mut click[22_000..22_006] {
+            *s = 0.04;
+        }
+        assert_eq!(
+            evaluate_speech_gate(&click, 1_500),
+            SpeechGateDecision::Silence
+        );
+    }
+
+    #[test]
+    fn speech_gate_accepts_soft_speech_even_with_leading_silence() {
+        // 1.2s silence followed by a 0.3s soft spoken word (~0.025 peak)
+        let mut samples = vec![0.0005f32; 24_000];
+        for (i, s) in samples[19_200..24_000].iter_mut().enumerate() {
+            let phase = (i as f32) * 0.12;
+            *s = phase.sin() * 0.028;
+        }
+        assert_eq!(
+            evaluate_speech_gate(&samples, 1_500),
+            SpeechGateDecision::Proceed
+        );
     }
 }

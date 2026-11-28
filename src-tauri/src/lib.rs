@@ -4,22 +4,22 @@ pub mod macos;
 pub mod models;
 pub mod pipeline;
 
-use crate::config::{AppConfig, CleanupIntensity, HudIdleMode};
+use crate::config::{AppConfig, CleanupIntensity, HudIdleMode, TriggerMode};
 use crate::hotkey::{GlobalHotkeyManager, HotkeyEvent};
 use crate::macos::PermissionsStatus;
 use crate::models::ModelStatus;
-use crate::pipeline::capture::AudioCapturer;
+use crate::pipeline::capture::{evaluate_speech_gate, AudioCapturer, SpeechGateDecision};
 use crate::pipeline::cleanup::{
     check_ollama_status, clean_transcript, CleanupResult, CleanupSource, OllamaStatus,
 };
 use crate::pipeline::inject::{inject_text, should_prepend_space, InjectOutcome};
-use crate::pipeline::stt::WhisperEngine;
+use crate::pipeline::stt::{sanitize_transcript, WhisperEngine};
 use crate::pipeline::{DictationRecord, PipelineMetrics, PipelinePhase, PipelineStateEvent};
 
 use chrono::Utc;
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tauri::image::Image;
@@ -29,6 +29,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use uuid::Uuid;
 
 const MAX_HISTORY: usize = 20;
+const STT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct LastInjection {
@@ -37,13 +38,120 @@ pub struct LastInjection {
     pub app_pid: Option<i32>,
 }
 
+/// Pure, thread-safe pipeline state tracker with generation tokens so every
+/// in-flight run has a guaranteed RAII return to `Idle` and cannot leak locks
+/// or be clobbered by stale reset timers.
+pub struct PipelineStateTracker {
+    phase: Mutex<PipelinePhase>,
+    generation: AtomicU64,
+}
+
+impl Default for PipelineStateTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PipelineStateTracker {
+    pub fn new() -> Self {
+        Self {
+            phase: Mutex::new(PipelinePhase::Idle),
+            generation: AtomicU64::new(0),
+        }
+    }
+
+    pub fn current_phase(&self) -> PipelinePhase {
+        self.phase
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(PipelinePhase::Idle)
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    pub fn transition(&self, next: PipelinePhase) -> u64 {
+        if let Ok(mut guard) = self.phase.lock() {
+            *guard = next;
+        }
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Resets to `Idle` only if the pipeline is still at the expected generation.
+    pub fn reset_to_idle_if_generation(&self, expected_gen: u64) -> bool {
+        if self.generation.load(Ordering::SeqCst) != expected_gen {
+            return false;
+        }
+        if let Ok(mut guard) = self.phase.lock() {
+            if self.generation.load(Ordering::SeqCst) == expected_gen
+                && *guard != PipelinePhase::Idle
+            {
+                *guard = PipelinePhase::Idle;
+                self.generation.fetch_add(1, Ordering::SeqCst);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Attempts to begin a new recording session. Allowed from `Idle`, `Done`, or `Error`.
+    pub fn try_begin_recording(&self) -> bool {
+        if let Ok(mut guard) = self.phase.lock() {
+            if matches!(
+                *guard,
+                PipelinePhase::Recording | PipelinePhase::Transcribing | PipelinePhase::Cleaning
+            ) {
+                return false;
+            }
+            *guard = PipelinePhase::Recording;
+            self.generation.fetch_add(1, Ordering::SeqCst);
+            return true;
+        }
+        false
+    }
+}
+
+/// RAII guard that guarantees any async pipeline task returns the state to `Idle`
+/// on early return, timeout, error, or panic unless explicitly disarmed.
+struct ProcessingGuard {
+    app: AppHandle,
+    active: bool,
+}
+
+impl ProcessingGuard {
+    fn new(app: AppHandle) -> Self {
+        Self { app, active: true }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for ProcessingGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let st = self.app.state::<AppState>();
+        if matches!(
+            st.current_phase(),
+            PipelinePhase::Recording | PipelinePhase::Transcribing | PipelinePhase::Cleaning
+        ) {
+            st.set_phase(&self.app, PipelinePhase::Idle, None, None, None, None);
+        }
+    }
+}
+
 pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub config_path: PathBuf,
     pub models_dir: PathBuf,
     pub capturer: Arc<AudioCapturer>,
     pub whisper: Arc<WhisperEngine>,
-    pub phase: Arc<Mutex<PipelinePhase>>,
+    pub tracker: Arc<PipelineStateTracker>,
+    pub hud_vis_gen: Arc<AtomicU64>,
     pub history: Arc<Mutex<VecDeque<DictationRecord>>>,
     pub last_injection: Arc<Mutex<Option<LastInjection>>>,
     pub download_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
@@ -56,10 +164,7 @@ impl AppState {
     }
 
     pub fn current_phase(&self) -> PipelinePhase {
-        self.phase
-            .lock()
-            .map(|g| *g)
-            .unwrap_or(PipelinePhase::Idle)
+        self.tracker.current_phase()
     }
 
     pub fn set_phase(
@@ -70,10 +175,30 @@ impl AppState {
         preview: Option<String>,
         duration_ms: Option<u64>,
         cleanup_source: Option<CleanupSource>,
+    ) -> u64 {
+        let gen = self.tracker.transition(phase);
+        self.broadcast_phase(app, phase, message, preview, duration_ms, cleanup_source, false);
+        gen
+    }
+
+    /// Resets immediately to `Idle` and hides the HUD without waiting for a fade timer
+    /// (used for silence/short-tap aborts so the HUD never lingers or flashes).
+    pub fn abort_to_idle(&self, app: &AppHandle) {
+        let _ = self.tracker.transition(PipelinePhase::Idle);
+        self.broadcast_phase(app, PipelinePhase::Idle, None, None, None, None, true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn broadcast_phase(
+        &self,
+        app: &AppHandle,
+        phase: PipelinePhase,
+        message: Option<String>,
+        preview: Option<String>,
+        duration_ms: Option<u64>,
+        cleanup_source: Option<CleanupSource>,
+        immediate_hide: bool,
     ) {
-        if let Ok(mut guard) = self.phase.lock() {
-            *guard = phase;
-        }
         let cfg = self.snapshot_config();
         let payload = PipelineStateEvent {
             phase,
@@ -85,7 +210,7 @@ impl AppState {
             hud_idle_mode: cfg.hud_idle_mode,
         };
         let _ = app.emit("pipeline-state", payload);
-        sync_hud_visibility(app, phase, cfg.hud_idle_mode);
+        sync_hud_visibility(app, phase, cfg.hud_idle_mode, immediate_hide);
     }
 
     pub fn push_history(&self, app: &AppHandle, record: DictationRecord) {
@@ -97,24 +222,49 @@ impl AppState {
         }
         let _ = app.emit("dictation-recorded", record);
     }
+
+    fn is_hotkey_still_held(&self) -> bool {
+        self.hotkey_manager
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|m| m.is_key_held()))
+            .unwrap_or(true)
+    }
 }
 
-fn sync_hud_visibility(app: &AppHandle, phase: PipelinePhase, idle_mode: HudIdleMode) {
+fn sync_hud_visibility(
+    app: &AppHandle,
+    phase: PipelinePhase,
+    idle_mode: HudIdleMode,
+    immediate_hide: bool,
+) {
     let Some(hud) = app.get_webview_window("hud") else {
         return;
     };
+
+    let vis_gen = app
+        .state::<AppState>()
+        .hud_vis_gen
+        .fetch_add(1, Ordering::SeqCst)
+        + 1;
 
     if phase != PipelinePhase::Idle || idle_mode == HudIdleMode::MinimalBar {
         macos::show_hud_no_focus(&hud);
         return;
     }
 
-    // Idle + Hidden: allow CSS fade-out transition to finish before ordering out natively
+    if immediate_hide {
+        macos::hide_hud_window(&hud);
+        return;
+    }
+
+    // Idle + Hidden after Done/Error: allow brief CSS fade-out, guarded by generation
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(Duration::from_millis(180)).await;
         let st = app_clone.state::<AppState>();
-        if st.current_phase() == PipelinePhase::Idle
+        if st.hud_vis_gen.load(Ordering::SeqCst) == vis_gen
+            && st.current_phase() == PipelinePhase::Idle
             && st.snapshot_config().hud_idle_mode == HudIdleMode::Hidden
         {
             if let Some(hud_win) = app_clone.get_webview_window("hud") {
@@ -124,21 +274,23 @@ fn sync_hud_visibility(app: &AppHandle, phase: PipelinePhase, idle_mode: HudIdle
     });
 }
 
-fn begin_recording(app: &AppHandle) -> Result<(), String> {
+fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let current = state.current_phase();
-    if matches!(
-        current,
-        PipelinePhase::Recording | PipelinePhase::Transcribing | PipelinePhase::Cleaning
-    ) {
+    let cfg = state.snapshot_config();
+
+    // If the user already released the hold key before we even started opening CoreAudio, skip cleanly.
+    if from_hold_hotkey && cfg.trigger_mode == TriggerMode::Hold && !state.is_hotkey_still_held() {
         return Ok(());
     }
 
-    let cfg = state.snapshot_config();
+    if !state.tracker.try_begin_recording() {
+        return Ok(());
+    }
+
     let model_path = cfg.resolved_model_path(&state.models_dir);
     if !model_path.exists() {
         let msg = "Descarga un modelo Whisper en Ajustes antes de dictar".to_string();
-        state.set_phase(
+        let gen = state.set_phase(
             app,
             PipelinePhase::Error,
             Some(msg.clone()),
@@ -146,12 +298,23 @@ fn begin_recording(app: &AppHandle) -> Result<(), String> {
             None,
             None,
         );
-        schedule_reset_to_idle(app.clone(), Duration::from_millis(3200));
+        schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3200));
         return Err(msg);
     }
 
     match state.capturer.start() {
         Ok(device_name) => {
+            // Re-check after CoreAudio stream warmup: if the user already released the push-to-talk
+            // key during warmup, cancel immediately so recording can NEVER get stuck on a quick tap.
+            if from_hold_hotkey
+                && cfg.trigger_mode == TriggerMode::Hold
+                && !state.is_hotkey_still_held()
+            {
+                state.capturer.cancel();
+                state.abort_to_idle(app);
+                return Ok(());
+            }
+
             state.set_phase(
                 app,
                 PipelinePhase::Recording,
@@ -164,7 +327,7 @@ fn begin_recording(app: &AppHandle) -> Result<(), String> {
             Ok(())
         }
         Err(err) => {
-            state.set_phase(
+            let gen = state.set_phase(
                 app,
                 PipelinePhase::Error,
                 Some(err.clone()),
@@ -172,7 +335,7 @@ fn begin_recording(app: &AppHandle) -> Result<(), String> {
                 None,
                 None,
             );
-            schedule_reset_to_idle(app.clone(), Duration::from_millis(3200));
+            schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3200));
             Err(err)
         }
     }
@@ -187,7 +350,7 @@ fn finish_recording_and_process(app: AppHandle) {
     let captured = match state.capturer.stop() {
         Ok(audio) => audio,
         Err(err) => {
-            state.set_phase(
+            let gen = state.set_phase(
                 &app,
                 PipelinePhase::Error,
                 Some(err),
@@ -195,15 +358,19 @@ fn finish_recording_and_process(app: AppHandle) {
                 None,
                 None,
             );
-            schedule_reset_to_idle(app.clone(), Duration::from_millis(2600));
+            schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(2400));
             return;
         }
     };
 
-    // Ignore accidental micro-taps under 220ms
-    if captured.duration_ms < 220 {
-        state.set_phase(&app, PipelinePhase::Idle, None, None, None, None);
-        return;
+    // Gate BEFORE Whisper/Ollama: reject accidental short taps and pure silence immediately
+    // without entering Transcribing or flashing the HUD.
+    match evaluate_speech_gate(&captured.samples_16k, captured.duration_ms) {
+        SpeechGateDecision::TooShort | SpeechGateDecision::Silence => {
+            state.abort_to_idle(&app);
+            return;
+        }
+        SpeechGateDecision::Proceed => {}
     }
 
     let cfg = state.snapshot_config();
@@ -220,27 +387,33 @@ fn finish_recording_and_process(app: AppHandle) {
     );
 
     tauri::async_runtime::spawn(async move {
+        // RAII guard: guarantees pipeline NEVER stays stuck outside Idle on any exit or panic.
+        let mut guard = ProcessingGuard::new(app.clone());
         let pipeline_start = Instant::now();
 
-        // 1. STT (CPU/Metal blocking work offloaded to blocking pool)
+        // 1. STT (CPU/Metal blocking work with hard timeout)
         let stt_language = cfg.language;
         let samples = captured.samples_16k;
-        let stt_res = tauri::async_runtime::spawn_blocking(move || {
-            whisper.transcribe(&model_path, &samples, stt_language)
-        })
+        let stt_join = tokio::time::timeout(
+            STT_TIMEOUT,
+            tauri::async_runtime::spawn_blocking(move || {
+                whisper.transcribe(&model_path, &samples, stt_language)
+            }),
+        )
         .await;
 
-        let stt = match stt_res {
-            Ok(Ok(res)) => res,
-            Ok(Err(err)) => {
+        let stt = match stt_join {
+            Ok(Ok(Ok(res))) => res,
+            Ok(Ok(Err(err))) => {
                 let st = app.state::<AppState>();
-                st.set_phase(&app, PipelinePhase::Error, Some(err), None, None, None);
-                schedule_reset_to_idle(app.clone(), Duration::from_millis(3400));
+                let gen = st.set_phase(&app, PipelinePhase::Error, Some(err), None, None, None);
+                guard.disarm();
+                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3200));
                 return;
             }
-            Err(join_err) => {
+            Ok(Err(join_err)) => {
                 let st = app.state::<AppState>();
-                st.set_phase(
+                let gen = st.set_phase(
                     &app,
                     PipelinePhase::Error,
                     Some(format!("Error interno STT: {join_err}")),
@@ -248,21 +421,32 @@ fn finish_recording_and_process(app: AppHandle) {
                     None,
                     None,
                 );
-                schedule_reset_to_idle(app.clone(), Duration::from_millis(3000));
+                guard.disarm();
+                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3000));
+                return;
+            }
+            Err(_elapsed) => {
+                let st = app.state::<AppState>();
+                let gen = st.set_phase(
+                    &app,
+                    PipelinePhase::Error,
+                    Some("Tiempo de espera agotado al transcribir".to_string()),
+                    None,
+                    None,
+                    None,
+                );
+                guard.disarm();
+                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3000));
                 return;
             }
         };
 
-        if stt.text.trim().is_empty() {
+        // Post-STT filter: empty, punctuation-only, or Whisper silence hallucinations -> clean Idle
+        let sanitized_stt = sanitize_transcript(&stt.text);
+        if sanitized_stt.is_empty() {
             let st = app.state::<AppState>();
-            st.set_phase(
-                &app,
-                PipelinePhase::Idle,
-                Some("Sin voz detectada".to_string()),
-                None,
-                None,
-                None,
-            );
+            st.abort_to_idle(&app);
+            guard.disarm();
             return;
         }
 
@@ -273,20 +457,27 @@ fn finish_recording_and_process(app: AppHandle) {
                 &app,
                 PipelinePhase::Cleaning,
                 Some("Puliendo texto…".to_string()),
-                Some(stt.text.clone()),
+                Some(sanitized_stt.clone()),
                 None,
                 None,
             );
         }
 
         let cleaned = clean_transcript(
-            &stt.text,
+            &sanitized_stt,
             cfg.cleanup_enabled,
             cfg.cleanup_intensity,
             &cfg.ollama_url,
             &cfg.ollama_model,
         )
         .await;
+
+        if cleaned.text.trim().is_empty() {
+            let st = app.state::<AppState>();
+            st.abort_to_idle(&app);
+            guard.disarm();
+            return;
+        }
 
         // 3. Inject at cursor / clipboard (preserving natural spacing on consecutive dictations)
         let text_to_inject = cleaned.text.clone();
@@ -325,13 +516,14 @@ fn finish_recording_and_process(app: AppHandle) {
             Ok((Ok(res), pid)) => (res.outcome, res.elapsed_ms, res.note, pid),
             Ok((Err(err), _)) => {
                 let st = app.state::<AppState>();
-                st.set_phase(&app, PipelinePhase::Error, Some(err), None, None, None);
-                schedule_reset_to_idle(app.clone(), Duration::from_millis(3200));
+                let gen = st.set_phase(&app, PipelinePhase::Error, Some(err), None, None, None);
+                guard.disarm();
+                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3200));
                 return;
             }
             Err(join_err) => {
                 let st = app.state::<AppState>();
-                st.set_phase(
+                let gen = st.set_phase(
                     &app,
                     PipelinePhase::Error,
                     Some(format!("Error al inyectar texto: {join_err}")),
@@ -339,15 +531,16 @@ fn finish_recording_and_process(app: AppHandle) {
                     None,
                     None,
                 );
-                schedule_reset_to_idle(app.clone(), Duration::from_millis(3000));
+                guard.disarm();
+                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3000));
                 return;
             }
         };
 
         let st = app.state::<AppState>();
         if inject_outcome == InjectOutcome::Pasted {
-            if let Ok(mut guard) = st.last_injection.lock() {
-                *guard = Some(LastInjection {
+            if let Ok(mut last_guard) = st.last_injection.lock() {
+                *last_guard = Some(LastInjection {
                     text: cleaned.text.clone(),
                     at: Instant::now(),
                     app_pid: frontmost_pid,
@@ -359,7 +552,7 @@ fn finish_recording_and_process(app: AppHandle) {
         let record = DictationRecord {
             id: Uuid::new_v4().to_string(),
             timestamp: Utc::now().to_rfc3339(),
-            raw_text: stt.text,
+            raw_text: sanitized_stt,
             final_text: cleaned.text.clone(),
             cleanup_source: cleaned.source,
             inject_outcome,
@@ -385,7 +578,7 @@ fn finish_recording_and_process(app: AppHandle) {
             InjectOutcome::Empty => None,
         };
 
-        st.set_phase(
+        let gen = st.set_phase(
             &app,
             PipelinePhase::Done,
             done_msg,
@@ -393,8 +586,9 @@ fn finish_recording_and_process(app: AppHandle) {
             Some(total_ms),
             Some(cleaned.source),
         );
+        guard.disarm();
 
-        schedule_reset_to_idle(app.clone(), Duration::from_millis(1250));
+        schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(1250));
     });
 }
 
@@ -415,12 +609,12 @@ fn spawn_level_emitter(app: AppHandle) {
     });
 }
 
-fn schedule_reset_to_idle(app: AppHandle, delay: Duration) {
+fn schedule_reset_to_idle(app: AppHandle, expected_gen: u64, delay: Duration) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(delay).await;
         let st = app.state::<AppState>();
-        if matches!(st.current_phase(), PipelinePhase::Done | PipelinePhase::Error) {
-            st.set_phase(&app, PipelinePhase::Idle, None, None, None, None);
+        if st.tracker.reset_to_idle_if_generation(expected_gen) {
+            st.broadcast_phase(&app, PipelinePhase::Idle, None, None, None, None, false);
         }
     });
 }
@@ -428,7 +622,7 @@ fn schedule_reset_to_idle(app: AppHandle, delay: Duration) {
 fn handle_hotkey_event(app: AppHandle, evt: HotkeyEvent) {
     match evt {
         HotkeyEvent::HoldDown => {
-            let _ = begin_recording(&app);
+            let _ = begin_recording(&app, true);
         }
         HotkeyEvent::HoldUp => {
             finish_recording_and_process(app);
@@ -437,11 +631,11 @@ fn handle_hotkey_event(app: AppHandle, evt: HotkeyEvent) {
             let phase = app.state::<AppState>().current_phase();
             if phase == PipelinePhase::Recording {
                 finish_recording_and_process(app);
-            } else if phase == PipelinePhase::Idle
-                || phase == PipelinePhase::Done
-                || phase == PipelinePhase::Error
-            {
-                let _ = begin_recording(&app);
+            } else if matches!(
+                phase,
+                PipelinePhase::Idle | PipelinePhase::Done | PipelinePhase::Error
+            ) {
+                let _ = begin_recording(&app, false);
             }
         }
     }
@@ -486,7 +680,7 @@ fn save_config(
 
     // Re-broadcast idle HUD mode & hotkey cap immediately and sync window visibility
     let phase = state.current_phase();
-    state.set_phase(&app, phase, None, None, None, None);
+    state.broadcast_phase(&app, phase, None, None, None, None, false);
 
     Ok(new_config)
 }
@@ -631,7 +825,7 @@ async fn test_cleanup(
 
 #[tauri::command]
 fn start_dictation(app: AppHandle) -> Result<(), String> {
-    begin_recording(&app)
+    begin_recording(&app, false)
 }
 
 #[tauri::command]
@@ -642,7 +836,7 @@ fn stop_dictation(app: AppHandle) {
 #[tauri::command]
 fn cancel_dictation(app: AppHandle, state: State<'_, AppState>) {
     state.capturer.cancel();
-    state.set_phase(&app, PipelinePhase::Idle, None, None, None, None);
+    state.abort_to_idle(&app);
 }
 
 #[tauri::command]
@@ -755,7 +949,8 @@ pub fn run() {
                 models_dir,
                 capturer: Arc::new(AudioCapturer::new()),
                 whisper: Arc::new(WhisperEngine::new()),
-                phase: Arc::new(Mutex::new(PipelinePhase::Idle)),
+                tracker: Arc::new(PipelineStateTracker::new()),
+                hud_vis_gen: Arc::new(AtomicU64::new(0)),
                 history: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_HISTORY))),
                 last_injection: Arc::new(Mutex::new(None)),
                 download_cancel: Arc::new(Mutex::new(None)),
@@ -809,4 +1004,73 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running dicta");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_abort_leaves_tracker_idle_and_allows_immediate_next_dictation() {
+        let tracker = PipelineStateTracker::new();
+
+        // First dictation: user holds key, stays silent, releases
+        assert!(tracker.try_begin_recording());
+        assert_eq!(tracker.current_phase(), PipelinePhase::Recording);
+
+        let silent_audio = vec![0.0005f32; 24_000];
+        assert_eq!(
+            evaluate_speech_gate(&silent_audio, 1_500),
+            SpeechGateDecision::Silence
+        );
+        // Gate aborts directly to Idle (never enters Transcribing)
+        tracker.transition(PipelinePhase::Idle);
+        assert_eq!(tracker.current_phase(), PipelinePhase::Idle);
+
+        // Immediate second dictation must succeed without blocking
+        assert!(tracker.try_begin_recording());
+        assert_eq!(tracker.current_phase(), PipelinePhase::Recording);
+    }
+
+    #[test]
+    fn empty_or_blank_audio_stt_resets_to_idle_and_allows_recovery() {
+        let tracker = PipelineStateTracker::new();
+        assert!(tracker.try_begin_recording());
+        tracker.transition(PipelinePhase::Transcribing);
+
+        // While actively transcribing, duplicate begin is rejected
+        assert!(!tracker.try_begin_recording());
+
+        // Whisper returns [BLANK_AUDIO] -> sanitized empty -> transitions back to Idle
+        assert!(sanitize_transcript("  [BLANK_AUDIO]  ").is_empty());
+        tracker.transition(PipelinePhase::Idle);
+        assert_eq!(tracker.current_phase(), PipelinePhase::Idle);
+
+        // User can dictate again right away
+        assert!(tracker.try_begin_recording());
+        assert_eq!(tracker.current_phase(), PipelinePhase::Recording);
+    }
+
+    #[test]
+    fn stale_reset_timer_does_not_clobber_new_recording_after_error_or_done() {
+        let tracker = PipelineStateTracker::new();
+        assert!(tracker.try_begin_recording());
+
+        // First run ends in Error with a scheduled reset for `err_gen`
+        let err_gen = tracker.transition(PipelinePhase::Error);
+        assert_eq!(tracker.current_phase(), PipelinePhase::Error);
+
+        // User immediately starts a new dictation before the error timer fires
+        assert!(tracker.try_begin_recording());
+        assert_eq!(tracker.current_phase(), PipelinePhase::Recording);
+
+        // Old error reset timer fires late: must NOT reset the active Recording!
+        assert!(!tracker.reset_to_idle_if_generation(err_gen));
+        assert_eq!(tracker.current_phase(), PipelinePhase::Recording);
+
+        // Current run finishes cleanly and its own timer DOES reset to Idle
+        let done_gen = tracker.transition(PipelinePhase::Done);
+        assert!(tracker.reset_to_idle_if_generation(done_gen));
+        assert_eq!(tracker.current_phase(), PipelinePhase::Idle);
+    }
 }

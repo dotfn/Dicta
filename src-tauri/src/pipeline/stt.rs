@@ -1,6 +1,7 @@
 use crate::config::LanguageChoice;
+use regex::Regex;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -136,17 +137,72 @@ impl WhisperEngine {
             }
         }
 
-        let text = raw_parts
+        let joined = raw_parts
             .join(" ")
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
+
+        let text = sanitize_transcript(&joined);
 
         Ok(SttResult {
             text,
             elapsed_ms: started.elapsed().as_millis() as u64,
         })
     }
+}
+
+/// Strips non-speech Whisper markers (e.g. `[BLANK_AUDIO]`, `(silencio)`, `[Música]`,
+/// music notes, and empty/punctuation-only outputs) and well-known subtitle hallucinations.
+pub fn sanitize_transcript(raw: &str) -> String {
+    static RE_BRACKET_NOISE: OnceLock<Regex> = OnceLock::new();
+    let re_noise = RE_BRACKET_NOISE.get_or_init(|| {
+        Regex::new(
+            r"(?i)[\[\(]\s*(?:blank[_\s-]*audio|silence|silencio|sin\s+audio|music|m[uú]sica|applause|aplausos|laughter|risas|noise|ruido|inaudible|speaking[^\]]*)\s*[\]\)]",
+        )
+        .unwrap()
+    });
+
+    let stripped = re_noise.replace_all(raw, " ");
+    let collapsed = stripped
+        .replace(['♪', '♫'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if collapsed.is_empty() {
+        return String::new();
+    }
+
+    // Reject outputs with zero alphanumeric characters (e.g. "...", ".", "-", "?")
+    if !collapsed.chars().any(|c| c.is_alphanumeric()) {
+        return String::new();
+    }
+
+    // Filter classic multi-word Whisper silence hallucinations (subtitle corpora artifacts)
+    let normalized = collapsed
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    let known_hallucinations = [
+        "thank you for watching",
+        "thanks for watching",
+        "gracias por ver",
+        "gracias por ver el video",
+        "gracias por ver este video",
+        "subtitles by",
+        "subtítulos por",
+        "subtítulos realizados por",
+        "subtítulos realizados por la comunidad de amara.org",
+        "amara.org",
+    ];
+    if known_hallucinations
+        .iter()
+        .any(|h| normalized == *h || normalized.starts_with("subtítulos realizados por"))
+    {
+        return String::new();
+    }
+
+    collapsed
 }
 
 fn strip_whisper_artifacts(segment: &str) -> String {
@@ -160,19 +216,23 @@ fn strip_whisper_artifacts(segment: &str) -> String {
         "(BLANK_AUDIO)",
         "[SILENCE]",
         "(SILENCE)",
+        "[SILENCIO]",
+        "(SILENCIO)",
         "[MUSIC]",
         "(MUSIC)",
         "[MÚSICA]",
         "(MÚSICA)",
         "[APPLAUSE]",
         "(APPLAUSE)",
+        "[APLAUSOS]",
+        "(APLAUSOS)",
         "THANK YOU.",
         "SUBTITLES BY",
     ];
     if known_noise.iter().any(|n| upper == *n) {
         return String::new();
     }
-    trimmed.to_string()
+    sanitize_transcript(trimmed)
 }
 
 #[cfg(test)]
@@ -180,8 +240,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn filters_blank_audio_artifact() {
+    fn filters_blank_audio_and_silence_hallucinations() {
         assert_eq!(strip_whisper_artifacts("  [BLANK_AUDIO]  "), "");
+        assert_eq!(sanitize_transcript("(silencio)"), "");
+        assert_eq!(sanitize_transcript("[Música] [BLANK_AUDIO]"), "");
+        assert_eq!(sanitize_transcript("..."), "");
+        assert_eq!(sanitize_transcript("   , . ! ?  "), "");
+        assert_eq!(sanitize_transcript("Thanks for watching."), "");
+        assert_eq!(
+            sanitize_transcript("Subtítulos realizados por la comunidad de Amara.org"),
+            ""
+        );
         assert_eq!(strip_whisper_artifacts("Hola mundo"), "Hola mundo");
+        assert_eq!(sanitize_transcript("Gracias."), "Gracias.");
+    }
+
+    #[test]
+    fn removes_inline_noise_tags_without_dropping_real_speech() {
+        assert_eq!(
+            sanitize_transcript("[Música] Hola, probando dicta (silencio)"),
+            "Hola, probando dicta"
+        );
     }
 }

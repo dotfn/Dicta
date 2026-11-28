@@ -118,7 +118,7 @@ export function HudPill() {
       aria-live="polite"
       aria-hidden={isHiddenIdle || undefined}
     >
-      {isMinimalIdle ? (
+      {isHiddenIdle ? null : isMinimalIdle ? (
         <div
           className="hud-minimal-bar"
           aria-label={`dicta listo (${state.hotkey_cap})`}
