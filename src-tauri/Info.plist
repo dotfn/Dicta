@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>dicta necesita acceso al micrófono para transcribir tu voz localmente en este Mac con Whisper.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>dicta usa eventos del sistema para pegar el texto dictado en la aplicación activa.</string>
+</dict>
+</plist>
