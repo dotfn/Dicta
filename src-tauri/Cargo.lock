@@ -952,6 +952,7 @@ name = "dicta"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "block2",
  "chrono",
  "core-foundation",
  "core-graphics 0.24.0",

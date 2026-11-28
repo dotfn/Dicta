@@ -147,13 +147,28 @@ export function App() {
     const onWindowFocus = () => {
       refreshPermissions().catch(() => {});
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refreshPermissions().catch(() => {});
+      }
+    };
     window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     if (!isTauriRuntime()) {
       return () => {
         window.removeEventListener("focus", onWindowFocus);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
       };
     }
+
+    const unlistenNativeFocus = getCurrentWebviewWindow().onFocusChanged(
+      ({ payload: focused }) => {
+        if (focused) {
+          refreshPermissions().catch(() => {});
+        }
+      },
+    );
 
     const unlistenState = listen<PipelineStateEvent>("pipeline-state", (e) => {
       setPhase(e.payload.phase);
@@ -179,6 +194,8 @@ export function App() {
 
     return () => {
       window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      unlistenNativeFocus.then((fn) => fn());
       unlistenState.then((fn) => fn());
       unlistenRecord.then((fn) => fn());
       unlistenDl.then((fn) => fn());

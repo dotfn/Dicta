@@ -141,6 +141,8 @@ export function SettingsView({
   const [sampleResult, setSampleResult] = useState<CleanupResult | null>(null);
   const [testingCleanup, setTestingCleanup] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [checkingPerms, setCheckingPerms] = useState(false);
+  const [requestingMic, setRequestingMic] = useState(false);
 
   const isDownloading = downloadProgress?.status === "downloading";
   const trafficLights = isTauriRuntime() && IS_MAC;
@@ -192,6 +194,35 @@ export function SettingsView({
       await Promise.all([onRefreshPermissions(), onRefreshOllama()]);
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleCheckPermissions = async () => {
+    setCheckingPerms(true);
+    try {
+      await onRefreshPermissions();
+    } finally {
+      setCheckingPerms(false);
+    }
+  };
+
+  const handleMicrophoneAction = async () => {
+    if (
+      permissions.microphone === "denied" ||
+      permissions.microphone === "restricted"
+    ) {
+      await api.openSystemSettings("microphone");
+      return;
+    }
+    setRequestingMic(true);
+    try {
+      const status = await api.requestMicrophonePermission();
+      await onRefreshPermissions();
+      if (status === "denied" || status === "restricted") {
+        await api.openSystemSettings("microphone");
+      }
+    } finally {
+      setRequestingMic(false);
     }
   };
 
@@ -591,9 +622,14 @@ export function SettingsView({
                     <button
                       type="button"
                       className="mac-btn mac-btn--compact"
-                      onClick={onRefreshPermissions}
+                      onClick={handleCheckPermissions}
+                      disabled={checkingPerms}
                     >
-                      <RefreshCw size={12} /> Comprobar
+                      <RefreshCw
+                        size={12}
+                        className={checkingPerms ? "mac-spin" : ""}
+                      />{" "}
+                      Comprobar
                     </button>
                   }
                 >
@@ -615,14 +651,26 @@ export function SettingsView({
                         <span className="mac-status mac-status--warn">
                           {permissions.microphone === "denied"
                             ? "Denegado"
-                            : "Pendiente"}
+                            : permissions.microphone === "restricted"
+                              ? "Restringido"
+                              : "Pendiente"}
                         </span>
                         <button
                           type="button"
-                          className="mac-btn"
-                          onClick={() => api.openSystemSettings("microphone")}
+                          className={`mac-btn ${
+                            permissions.microphone === "not_determined"
+                              ? "mac-btn--primary"
+                              : ""
+                          }`}
+                          onClick={handleMicrophoneAction}
+                          disabled={requestingMic}
                         >
-                          Abrir Ajustes
+                          {requestingMic
+                            ? "Solicitando…"
+                            : permissions.microphone === "denied" ||
+                                permissions.microphone === "restricted"
+                              ? "Abrir Ajustes"
+                              : "Solicitar permiso"}
                         </button>
                       </div>
                     )}

@@ -50,6 +50,7 @@ export function OnboardingView({
 }: OnboardingViewProps) {
   const [testDraft, setTestDraft] = useState("");
   const [checkingPerms, setCheckingPerms] = useState(false);
+  const [requestingMic, setRequestingMic] = useState(false);
 
   const trafficLights = isTauriRuntime() && IS_MAC;
   const micReady = permissions.microphone === "authorized";
@@ -69,10 +70,15 @@ export function OnboardingView({
   };
 
   const handleRequestMic = async () => {
-    await api.requestMicrophoneProbe();
-    await onRefreshPermissions();
-    if (permissions.microphone === "denied") {
-      await api.openSystemSettings("microphone");
+    setRequestingMic(true);
+    try {
+      const status = await api.requestMicrophonePermission();
+      await onRefreshPermissions();
+      if (status === "denied" || status === "restricted") {
+        await api.openSystemSettings("microphone");
+      }
+    } finally {
+      setRequestingMic(false);
     }
   };
 
@@ -192,8 +198,9 @@ export function OnboardingView({
                       type="button"
                       className="mac-btn mac-btn--primary"
                       onClick={handleRequestMic}
+                      disabled={requestingMic}
                     >
-                      Solicitar
+                      {requestingMic ? "Solicitando…" : "Solicitar"}
                     </button>
                     <button
                       type="button"

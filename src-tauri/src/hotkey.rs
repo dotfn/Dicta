@@ -10,13 +10,17 @@ pub enum HotkeyEvent {
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const FLAG_SHIFT: u64 = 0x0002_0000;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const FLAG_CONTROL: u64 = 0x0004_0000;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const FLAG_ALTERNATE: u64 = 0x0008_0000;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const FLAG_COMMAND: u64 = 0x0010_0000;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const FLAG_CONTROL: u64 = 0x0004_0000;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const FLAG_SECONDARY_FN: u64 = 0x0080_0000;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const PRIMARY_MODIFIERS_MASK: u64 = FLAG_SHIFT | FLAG_CONTROL | FLAG_ALTERNATE | FLAG_COMMAND;
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn target_flag_for(hotkey: HotkeyChoice) -> u64 {
@@ -29,8 +33,17 @@ fn target_flag_for(hotkey: HotkeyChoice) -> u64 {
 }
 
 /// Pure modifier state machine step for `CGEventTap` `FlagsChanged` events.
-/// Prevents stuck `is_pressed` when macOS clears the modifier flag under a
-/// different keycode (e.g. concurrent modifier press/release).
+///
+/// Key guarantees:
+/// - Prevents stuck `is_pressed` when macOS clears the modifier flag under a
+///   different keycode (e.g. concurrent modifier press/release or mixed `63`/`179`
+///   keycodes on Apple Silicon `fn`/Globe).
+/// - Accepts both `kVK_Function` (`63`) and Apple Silicon Globe (`179` / `0xB3`)
+///   for `HotkeyChoice::FnKey`.
+/// - Rejects keys that macOS implicitly tags with `SecondaryFn` (arrows, F1–F20,
+///   Home/End/PageUp/PageDown, Forward Delete) because their keycodes do not match
+///   `63`/`179`, and ignores `fn` presses made while another primary modifier
+///   (Shift/Control/Option/Command) is already held.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn step_modifier_state(
     is_pressed: &mut bool,
@@ -52,7 +65,17 @@ pub(crate) fn step_modifier_state(
         };
     }
 
-    if keycode != hotkey.mac_keycode() {
+    if !hotkey.matches_mac_keycode(keycode) {
+        return None;
+    }
+
+    // Do not start dictation when pressing `fn` as part of a chord with another
+    // primary modifier (e.g. Ctrl+fn+F2 or Cmd+fn), while still allowing Caps Lock.
+    if hotkey == HotkeyChoice::FnKey
+        && flag_active
+        && !*is_pressed
+        && (flags & PRIMARY_MODIFIERS_MASK) != 0
+    {
         return None;
     }
 
@@ -165,7 +188,9 @@ impl GlobalHotkeyManager {
         type CGEventType = u32;
 
         const KCG_HID_EVENT_TAP: u32 = 0;
+        const KCG_SESSION_EVENT_TAP: u32 = 1;
         const KCG_HEAD_INSERT_EVENT_TAP: u32 = 0;
+        const KCG_EVENT_TAP_OPTION_DEFAULT: u32 = 0;
         const KCG_EVENT_TAP_OPTION_LISTEN_ONLY: u32 = 1;
         const KCG_EVENT_FLAGS_CHANGED: CGEventType = 12;
         const KCG_EVENT_TAP_DISABLED_BY_TIMEOUT: CGEventType = 0xFFFF_FFFE;
@@ -190,6 +215,7 @@ impl GlobalHotkeyManager {
             fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
             fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
             fn CGEventGetFlags(event: CGEventRef) -> u64;
+            fn CGPreflightListenEventAccess() -> bool;
         }
 
         #[link(name = "CoreFoundation", kind = "framework")]
@@ -215,6 +241,7 @@ impl GlobalHotkeyManager {
             key_held: Arc<AtomicBool>,
             mach_port: CFMachPortRef,
             is_pressed: bool,
+            last_hotkey: Option<HotkeyChoice>,
         }
 
         extern "C" fn tap_callback(
@@ -261,14 +288,28 @@ impl GlobalHotkeyManager {
                 Err(_) => return event,
             };
 
-            if let Some(evt) =
-                step_modifier_state(&mut ctx.is_pressed, hotkey, mode, keycode, flags)
-            {
-                ctx.key_held.store(ctx.is_pressed, Ordering::SeqCst);
+            if ctx.last_hotkey != Some(hotkey) {
+                ctx.is_pressed = false;
+                ctx.key_held.store(false, Ordering::SeqCst);
+                ctx.last_hotkey = Some(hotkey);
+            }
+
+            let evt = step_modifier_state(&mut ctx.is_pressed, hotkey, mode, keycode, flags);
+            // Always synchronize `key_held` (including Toggle releases where evt is None).
+            ctx.key_held.store(ctx.is_pressed, Ordering::SeqCst);
+            if let Some(evt) = evt {
                 let _ = ctx.event_tx.send(evt);
             }
 
             event
+        }
+
+        // Only arm the global tap once macOS actually grants Accessibility or Input Monitoring;
+        // otherwise a listen-only tap may return non-null while silently ignoring other apps.
+        let ax_trusted = crate::macos::is_accessibility_trusted();
+        let listen_trusted = unsafe { CGPreflightListenEventAccess() };
+        if !ax_trusted && !listen_trusted {
+            return false;
         }
 
         let (ready_tx, ready_rx) = mpsc::channel::<bool>();
@@ -286,20 +327,53 @@ impl GlobalHotkeyManager {
                     key_held,
                     mach_port: std::ptr::null_mut(),
                     is_pressed: false,
+                    last_hotkey: None,
                 });
                 let ctx_ptr = Box::into_raw(ctx_box);
 
                 let mask: CGEventMask = 1u64 << KCG_EVENT_FLAGS_CHANGED;
-                let mach_port = unsafe {
-                    CGEventTapCreate(
-                        KCG_HID_EVENT_TAP,
-                        KCG_HEAD_INSERT_EVENT_TAP,
-                        KCG_EVENT_TAP_OPTION_LISTEN_ONLY,
-                        mask,
-                        tap_callback,
-                        ctx_ptr as *mut c_void,
-                    )
-                };
+                let mut mach_port: CFMachPortRef = std::ptr::null_mut();
+
+                // Prefer an active pass-through tap under Accessibility so global FlagsChanged
+                // events (including fn/Globe) arrive reliably from every app without requiring
+                // a separate Input Monitoring grant.
+                if ax_trusted {
+                    mach_port = unsafe {
+                        CGEventTapCreate(
+                            KCG_HID_EVENT_TAP,
+                            KCG_HEAD_INSERT_EVENT_TAP,
+                            KCG_EVENT_TAP_OPTION_DEFAULT,
+                            mask,
+                            tap_callback,
+                            ctx_ptr as *mut c_void,
+                        )
+                    };
+                    if mach_port.is_null() {
+                        mach_port = unsafe {
+                            CGEventTapCreate(
+                                KCG_SESSION_EVENT_TAP,
+                                KCG_HEAD_INSERT_EVENT_TAP,
+                                KCG_EVENT_TAP_OPTION_DEFAULT,
+                                mask,
+                                tap_callback,
+                                ctx_ptr as *mut c_void,
+                            )
+                        };
+                    }
+                }
+
+                if mach_port.is_null() && listen_trusted {
+                    mach_port = unsafe {
+                        CGEventTapCreate(
+                            KCG_HID_EVENT_TAP,
+                            KCG_HEAD_INSERT_EVENT_TAP,
+                            KCG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                            mask,
+                            tap_callback,
+                            ctx_ptr as *mut c_void,
+                        )
+                    };
+                }
 
                 if mach_port.is_null() {
                     // Reclaim box and signal failure (likely missing Accessibility/Input Monitoring)
@@ -413,5 +487,158 @@ mod tests {
             recover_from_tap_disabled(&mut pressed, TriggerMode::Hold),
             None
         );
+    }
+
+    #[test]
+    fn fn_key_63_and_globe_179_hold_mode_work_and_deduplicate() {
+        use crate::config::{KEYCODE_FN, KEYCODE_GLOBE};
+
+        let mut pressed = false;
+        let hk = HotkeyChoice::FnKey;
+
+        // Standard kVK_Function (63) HoldDown -> HoldUp
+        assert_eq!(
+            step_modifier_state(&mut pressed, hk, TriggerMode::Hold, KEYCODE_FN, FLAG_SECONDARY_FN),
+            Some(HotkeyEvent::HoldDown)
+        );
+        assert!(pressed);
+        // Duplicate Globe (179) press event while already held must be deduplicated
+        assert_eq!(
+            step_modifier_state(&mut pressed, hk, TriggerMode::Hold, KEYCODE_GLOBE, FLAG_SECONDARY_FN),
+            None
+        );
+        assert!(pressed);
+        assert_eq!(
+            step_modifier_state(&mut pressed, hk, TriggerMode::Hold, KEYCODE_FN, 0),
+            Some(HotkeyEvent::HoldUp)
+        );
+        assert!(!pressed);
+
+        // Apple Silicon Globe (179) HoldDown -> HoldUp (even if release arrives on keycode 63)
+        assert_eq!(
+            step_modifier_state(&mut pressed, hk, TriggerMode::Hold, KEYCODE_GLOBE, FLAG_SECONDARY_FN),
+            Some(HotkeyEvent::HoldDown)
+        );
+        assert!(pressed);
+        assert_eq!(
+            step_modifier_state(&mut pressed, hk, TriggerMode::Hold, KEYCODE_FN, 0),
+            Some(HotkeyEvent::HoldUp)
+        );
+        assert!(!pressed);
+    }
+
+    #[test]
+    fn fn_key_63_and_globe_179_toggle_mode_work_repeatedly() {
+        use crate::config::{KEYCODE_FN, KEYCODE_GLOBE};
+
+        let mut pressed = false;
+        let hk = HotkeyChoice::FnKey;
+
+        // First toggle via Globe (179)
+        assert_eq!(
+            step_modifier_state(
+                &mut pressed,
+                hk,
+                TriggerMode::Toggle,
+                KEYCODE_GLOBE,
+                FLAG_SECONDARY_FN
+            ),
+            Some(HotkeyEvent::Toggle)
+        );
+        assert!(pressed);
+        assert_eq!(
+            step_modifier_state(&mut pressed, hk, TriggerMode::Toggle, KEYCODE_GLOBE, 0),
+            None
+        );
+        assert!(!pressed);
+
+        // Second toggle via Fn (63)
+        assert_eq!(
+            step_modifier_state(
+                &mut pressed,
+                hk,
+                TriggerMode::Toggle,
+                KEYCODE_FN,
+                FLAG_SECONDARY_FN
+            ),
+            Some(HotkeyEvent::Toggle)
+        );
+        assert!(pressed);
+        assert_eq!(
+            step_modifier_state(&mut pressed, hk, TriggerMode::Toggle, KEYCODE_FN, 0),
+            None
+        );
+        assert!(!pressed);
+    }
+
+    #[test]
+    fn fn_key_ignores_arrows_fkeys_forward_delete_and_modifier_chords_but_allows_caps_lock() {
+        use crate::config::{KEYCODE_FN, KEYCODE_GLOBE};
+
+        const FLAG_ALPHA_SHIFT: u64 = 0x0001_0000;
+        const FLAG_NUMERIC_PAD: u64 = 0x0020_0000;
+
+        let mut pressed = false;
+        let hk = HotkeyChoice::FnKey;
+
+        // Arrows (123..=126), Home/End/PgUp/PgDn (115, 119, 116, 121), Forward Delete (117),
+        // F1-F12 (122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111) often carry SecondaryFn
+        let implicit_fn_keycodes: &[u16] = &[
+            123, 124, 125, 126, 115, 119, 116, 121, 117, 122, 120, 99, 118, 96, 97, 98, 100, 101,
+            109, 103, 111,
+        ];
+        for &kc in implicit_fn_keycodes {
+            assert_eq!(
+                step_modifier_state(
+                    &mut pressed,
+                    hk,
+                    TriggerMode::Hold,
+                    kc,
+                    FLAG_SECONDARY_FN | FLAG_NUMERIC_PAD
+                ),
+                None,
+                "keycode {kc} must never trigger FnKey"
+            );
+            assert!(!pressed);
+        }
+
+        // Chords with primary modifiers (Cmd+fn, Ctrl+fn, Shift+fn, Option+fn) must not trigger
+        for mod_flag in [FLAG_SHIFT, FLAG_CONTROL, FLAG_ALTERNATE, FLAG_COMMAND] {
+            assert_eq!(
+                step_modifier_state(
+                    &mut pressed,
+                    hk,
+                    TriggerMode::Hold,
+                    KEYCODE_FN,
+                    FLAG_SECONDARY_FN | mod_flag
+                ),
+                None
+            );
+            assert!(!pressed);
+        }
+
+        // Caps Lock active must NOT block standalone fn / Globe
+        assert_eq!(
+            step_modifier_state(
+                &mut pressed,
+                hk,
+                TriggerMode::Hold,
+                KEYCODE_GLOBE,
+                FLAG_SECONDARY_FN | FLAG_ALPHA_SHIFT
+            ),
+            Some(HotkeyEvent::HoldDown)
+        );
+        assert!(pressed);
+        assert_eq!(
+            step_modifier_state(
+                &mut pressed,
+                hk,
+                TriggerMode::Hold,
+                KEYCODE_GLOBE,
+                FLAG_ALPHA_SHIFT
+            ),
+            Some(HotkeyEvent::HoldUp)
+        );
+        assert!(!pressed);
     }
 }

@@ -110,6 +110,37 @@ impl PipelineStateTracker {
         }
         false
     }
+
+    /// Transitions to `Error` for preflight notices (e.g. missing Microphone permission)
+    /// without interrupting an active `Recording`, `Transcribing`, or `Cleaning` session.
+    pub fn try_enter_preflight_error(&self) -> Option<u64> {
+        if let Ok(mut guard) = self.phase.lock() {
+            if matches!(
+                *guard,
+                PipelinePhase::Recording | PipelinePhase::Transcribing | PipelinePhase::Cleaning
+            ) {
+                return None;
+            }
+            *guard = PipelinePhase::Error;
+            return Some(self.generation.fetch_add(1, Ordering::SeqCst) + 1);
+        }
+        None
+    }
+}
+
+/// Evaluates Microphone permission before entering `Recording`.
+/// Returns `Ok(())` when authorized, or `Err((hud_message, generation))` when missing,
+/// transitioning an idle tracker to `Error` so the HUD displays immediate feedback and
+/// cleanly returns to `Idle` on timer expiry without ever stalling the pipeline.
+pub(crate) fn preflight_microphone_for_recording(
+    tracker: &PipelineStateTracker,
+    mic_status: &str,
+) -> Result<(), (&'static str, Option<u64>)> {
+    if let Some(msg) = macos::microphone_missing_message(mic_status) {
+        let gen = tracker.try_enter_preflight_error();
+        return Err((msg, gen));
+    }
+    Ok(())
 }
 
 /// RAII guard that guarantees any async pipeline task returns the state to `Idle`
@@ -277,6 +308,27 @@ fn sync_hud_visibility(
 fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     let cfg = state.snapshot_config();
+
+    // Check Microphone authorization first so pressing the global hotkey without Mic access
+    // ALWAYS shows clear HUD feedback instead of failing silently or recording all-zero silence.
+    let mic_status = macos::microphone_authorization_status();
+    if let Err((msg, maybe_gen)) =
+        preflight_microphone_for_recording(&state.tracker, &mic_status)
+    {
+        if let Some(gen) = maybe_gen {
+            state.broadcast_phase(
+                app,
+                PipelinePhase::Error,
+                Some(msg.to_string()),
+                None,
+                None,
+                None,
+                false,
+            );
+            schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(2800));
+        }
+        return Err(msg.to_string());
+    }
 
     // If the user already released the hold key before we even started opening CoreAudio, skip cleanly.
     if from_hold_hotkey && cfg.trigger_mode == TriggerMode::Hold && !state.is_hotkey_still_held() {
@@ -785,14 +837,13 @@ fn request_accessibility_permission() -> bool {
 }
 
 #[tauri::command]
-fn request_microphone_probe(state: State<'_, AppState>) -> Result<String, String> {
-    // Opening a brief CoreAudio input stream prompts macOS Microphone permission if undetermined
-    let res = state.capturer.start();
-    state.capturer.cancel();
-    match res {
-        Ok(_) => Ok(macos::microphone_authorization_status()),
-        Err(_) => Ok(macos::microphone_authorization_status()),
-    }
+async fn request_microphone_permission() -> Result<String, String> {
+    Ok(macos::request_microphone_access().await)
+}
+
+#[tauri::command]
+async fn request_microphone_probe() -> Result<String, String> {
+    Ok(macos::request_microphone_access().await)
 }
 
 #[tauri::command]
@@ -993,6 +1044,7 @@ pub fn run() {
             cancel_model_download,
             get_permissions,
             request_accessibility_permission,
+            request_microphone_permission,
             request_microphone_probe,
             open_system_settings,
             get_ollama_status,
@@ -1072,5 +1124,42 @@ mod tests {
         let done_gen = tracker.transition(PipelinePhase::Done);
         assert!(tracker.reset_to_idle_if_generation(done_gen));
         assert_eq!(tracker.current_phase(), PipelinePhase::Idle);
+    }
+
+    #[test]
+    fn hotkey_without_microphone_permission_reports_error_and_returns_cleanly_to_idle() {
+        let tracker = PipelineStateTracker::new();
+
+        for status in ["not_determined", "denied", "restricted", "unknown"] {
+            let err = preflight_microphone_for_recording(&tracker, status)
+                .expect_err("non-authorized microphone status must fail preflight");
+            assert_eq!(err.0, "Falta permiso de Micrófono");
+            let gen = err.1.expect("idle tracker must receive an error generation");
+            // Pipeline must show Error feedback, NEVER enter Recording
+            assert_eq!(tracker.current_phase(), PipelinePhase::Error);
+
+            // Reset timer returns cleanly to Idle so the pipeline never stalls
+            assert!(tracker.reset_to_idle_if_generation(gen));
+            assert_eq!(tracker.current_phase(), PipelinePhase::Idle);
+        }
+
+        // Once authorized, preflight passes and recording starts immediately
+        assert!(preflight_microphone_for_recording(&tracker, "authorized").is_ok());
+        assert!(tracker.try_begin_recording());
+        assert_eq!(tracker.current_phase(), PipelinePhase::Recording);
+    }
+
+    #[test]
+    fn missing_microphone_preflight_does_not_clobber_active_transcription() {
+        let tracker = PipelineStateTracker::new();
+        assert!(tracker.try_begin_recording());
+        tracker.transition(PipelinePhase::Transcribing);
+
+        let err = preflight_microphone_for_recording(&tracker, "denied")
+            .expect_err("denied mic returns error");
+        assert_eq!(err.0, "Falta permiso de Micrófono");
+        // Must not overwrite active Transcribing phase
+        assert_eq!(err.1, None);
+        assert_eq!(tracker.current_phase(), PipelinePhase::Transcribing);
     }
 }

@@ -12,6 +12,10 @@ pub enum HotkeyChoice {
     FnKey,
 }
 
+pub const KEYCODE_FN: u16 = 63;
+/// Apple Silicon / Magic Keyboard Globe (🌐) virtual keycode (`0xB3`).
+pub const KEYCODE_GLOBE: u16 = 179;
+
 impl HotkeyChoice {
     pub fn mac_keycode(self) -> u16 {
         match self {
@@ -19,7 +23,14 @@ impl HotkeyChoice {
             HotkeyChoice::LeftOption => 58,
             HotkeyChoice::RightCommand => 54,
             HotkeyChoice::RightControl => 62,
-            HotkeyChoice::FnKey => 63,
+            HotkeyChoice::FnKey => KEYCODE_FN,
+        }
+    }
+
+    pub fn matches_mac_keycode(self, keycode: u16) -> bool {
+        match self {
+            HotkeyChoice::FnKey => keycode == KEYCODE_FN || keycode == KEYCODE_GLOBE,
+            other => keycode == other.mac_keycode(),
         }
     }
 

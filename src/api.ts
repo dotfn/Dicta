@@ -180,6 +180,10 @@ export const api = {
     if (!isTauriRuntime()) return true;
     return invoke<boolean>("request_accessibility_permission");
   },
+  requestMicrophonePermission: async (): Promise<string> => {
+    if (!isTauriRuntime()) return "authorized";
+    return invoke<string>("request_microphone_permission");
+  },
   requestMicrophoneProbe: async (): Promise<string> => {
     if (!isTauriRuntime()) return "authorized";
     return invoke<string>("request_microphone_probe");

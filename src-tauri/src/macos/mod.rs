@@ -56,6 +56,16 @@ pub fn prompt_accessibility_permission() -> bool {
     true
 }
 
+/// Returns a brief user-facing HUD notice when Microphone access is not authorized,
+/// or `None` when recording is allowed to proceed.
+pub fn microphone_missing_message(status: &str) -> Option<&'static str> {
+    if status == "authorized" {
+        None
+    } else {
+        Some("Falta permiso de Micrófono")
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub fn microphone_authorization_status() -> String {
     use objc2::msg_send;
@@ -78,6 +88,63 @@ pub fn microphone_authorization_status() -> String {
 
 #[cfg(not(target_os = "macos"))]
 pub fn microphone_authorization_status() -> String {
+    "authorized".to_string()
+}
+
+/// Triggers the native macOS Microphone TCC prompt via
+/// `+[AVCaptureDevice requestAccessForMediaType:completionHandler:]` when status is
+/// `not_determined`, ensuring `dicta` is registered in System Settings → Privacy & Security → Microphone.
+/// If status is already decided (`authorized`, `denied`, `restricted`), returns it immediately.
+#[cfg(target_os = "macos")]
+pub async fn request_microphone_access() -> String {
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, Bool};
+    use objc2_foundation::NSString;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    let current = microphone_authorization_status();
+    if current != "not_determined" {
+        return current;
+    }
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+    let dispatched = {
+        if let Some(cls) = AnyClass::get(c"AVCaptureDevice") {
+            let tx_slot = Arc::new(Mutex::new(Some(tx)));
+            let block = RcBlock::new(move |granted: Bool| {
+                if let Ok(mut guard) = tx_slot.lock() {
+                    if let Some(sender) = guard.take() {
+                        let _ = sender.send(granted.as_bool());
+                    }
+                }
+            });
+
+            let media_type = NSString::from_str("soun");
+            unsafe {
+                let _: () = msg_send![
+                    cls,
+                    requestAccessForMediaType: &*media_type,
+                    completionHandler: &*block
+                ];
+            }
+            true
+        } else {
+            false
+        }
+    };
+
+    if !dispatched {
+        return "unknown".to_string();
+    }
+
+    let _ = tokio::time::timeout(Duration::from_secs(120), rx).await;
+    microphone_authorization_status()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub async fn request_microphone_access() -> String {
     "authorized".to_string()
 }
 
