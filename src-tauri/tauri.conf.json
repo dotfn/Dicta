@@ -68,6 +68,7 @@
     ],
     "macOS": {
       "minimumSystemVersion": "14.0",
+      "entitlements": "Entitlements.plist",
       "dmg": {
         "windowSize": {
           "width": 540,

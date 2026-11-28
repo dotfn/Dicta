@@ -62,12 +62,29 @@ pnpm install
 # Ejecutar en modo desarrollo
 pnpm tauri:dev
 
+# Compilar bundle local con firma estable (recomendado en desarrollo macOS)
+pnpm build:local
+
 # Compilar bundle distribuible (.app y .dmg)
 pnpm tauri:build
 
 # En terminales sin permiso de Automatización sobre Finder (CI / SSH / agentes):
 CI=true pnpm tauri:build
 ```
+
+### Firma local estable (conservar permiso de Accesibilidad entre rebuilds)
+
+Cuando se compila sin certificado, macOS firma el bundle en modo *ad-hoc* y ata el *Designated Requirement* al `cdhash` del binario: cada rebuild cambia el hash y macOS invalida el permiso de Accesibilidad.
+
+`pnpm build:local` ejecuta [`scripts/build-local.sh`](./scripts/build-local.sh), que:
+1. Usa `APPLE_SIGNING_IDENTITY` si está definida en el entorno, o autodetecta dinámicamente una identidad válida en tu Llavero (`Developer ID Application` → `dicta Local Dev` → `Apple Development`).
+2. Compila `dicta.app`, limpia atributos extendidos (`xattr -cr`) y firma el bundle con `src-tauri/Entitlements.plist` (`audio-input` + `apple-events`) y `--options runtime --timestamp=none`, fijando el *Designated Requirement* al certificado + `ai.dotfn.dicta` (sin `cdhash`).
+3. Verifica la firma con `codesign --verify --deep --strict` y `codesign -dr -`.
+
+Al pasar por primera vez de una compilación ad-hoc a una firmada con certificado estable, macOS pedirá re-autorizar Accesibilidad **una sola vez**; a partir de ahí el permiso se conserva entre rebuilds locales. Si no hay ningún certificado instalado en el Llavero, el script avisa y cae a firma ad-hoc sin fallar.
+
+> [!IMPORTANT]
+> Esta firma es **solo para desarrollo local**. Con un certificado `Apple Development` (o uno autofirmado), Gatekeeper rechaza el bundle en otros Macs (`spctl -a -vv` → `rejected`). Para distribuir sigue haciendo falta `Developer ID Application` + notarización (ver *Notas de distribución*).
 
 Los artefactos generados quedan en:
 
