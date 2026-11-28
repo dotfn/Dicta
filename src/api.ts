@@ -10,25 +10,228 @@ import type {
   PipelineStateEvent,
 } from "./types";
 
+export function isTauriRuntime(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    "__TAURI_INTERNALS__" in window &&
+    Boolean((window as unknown as Record<string, unknown>).__TAURI_INTERNALS__)
+  );
+}
+
+// Browser-only preview state so the UI can be rendered & audited in Chromium outside Tauri
+let previewConfig: AppConfig = {
+  hotkey: "right_option",
+  trigger_mode: "hold",
+  language: "auto",
+  model_id: "small",
+  custom_model_path: null,
+  cleanup_enabled: true,
+  cleanup_intensity: "medium",
+  ollama_url: "http://127.0.0.1:11434",
+  ollama_model: "qwen2.5:3b",
+  auto_paste: true,
+  hud_idle_mode: "hidden",
+  onboarding_completed:
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("view") !== "onboarding"
+      : true,
+};
+
+const PREVIEW_MODELS: ModelStatus[] = [
+  {
+    spec: {
+      id: "base",
+      name: "Whisper Base (Multilingüe)",
+      filename: "ggml-base.bin",
+      url: "",
+      size_mb: 148,
+      summary: "Ultraligero y muy rápido en Metal. Ideal para probar.",
+      recommended: false,
+    },
+    installed: false,
+    local_path: "~/Library/Application Support/ai.dotfn.dicta/models/ggml-base.bin",
+    actual_size_bytes: null,
+  },
+  {
+    spec: {
+      id: "small",
+      name: "Whisper Small (Multilingüe)",
+      filename: "ggml-small.bin",
+      url: "",
+      size_mb: 488,
+      summary: "Mejor equilibrio velocidad y precisión en español e inglés.",
+      recommended: true,
+    },
+    installed: true,
+    local_path: "~/Library/Application Support/ai.dotfn.dicta/models/ggml-small.bin",
+    actual_size_bytes: 487_600_000,
+  },
+  {
+    spec: {
+      id: "large-v3-turbo-q5_0",
+      name: "Whisper Large v3 Turbo Q5 (Multilingüe)",
+      filename: "ggml-large-v3-turbo-q5_0.bin",
+      url: "",
+      size_mb: 574,
+      summary: "Máxima fidelidad en acentos, nombres propios y cambio ES/EN.",
+      recommended: false,
+    },
+    installed: false,
+    local_path:
+      "~/Library/Application Support/ai.dotfn.dicta/models/ggml-large-v3-turbo-q5_0.bin",
+    actual_size_bytes: null,
+  },
+];
+
+let previewHistory: DictationRecord[] = [
+  {
+    id: "preview-1",
+    timestamp: new Date().toISOString(),
+    raw_text: "eh, quiero que la interfaz se parezca a lumus control.Además la píldora que se oculte sola",
+    final_text:
+      "Quiero que la interfaz se parezca a Lumus Control. Además, que la píldora se oculte sola.",
+    cleanup_source: "ollama",
+    inject_outcome: "pasted",
+    metrics: {
+      record_ms: 4120,
+      stt_ms: 285,
+      cleanup_ms: 190,
+      inject_ms: 175,
+      total_ms: 650,
+    },
+  },
+  {
+    id: "preview-2",
+    timestamp: new Date(Date.now() - 120_000).toISOString(),
+    raw_text: "revisa dotfn.dev y confirma la versión v1.2 antes de publicar",
+    final_text: "Revisa dotfn.dev y confirma la versión v1.2 antes de publicar.",
+    cleanup_source: "deterministic",
+    inject_outcome: "pasted",
+    metrics: {
+      record_ms: 2950,
+      stt_ms: 210,
+      cleanup_ms: 2,
+      inject_ms: 175,
+      total_ms: 387,
+    },
+  },
+];
+
 export const api = {
-  getConfig: () => invoke<AppConfig>("get_config"),
-  saveConfig: (newConfig: AppConfig) => invoke<AppConfig>("save_config", { newConfig }),
-  getPipelineState: () => invoke<PipelineStateEvent>("get_pipeline_state"),
-  getHistory: () => invoke<DictationRecord[]>("get_history"),
-  clearHistory: () => invoke<void>("clear_history"),
-  listModels: () => invoke<ModelStatus[]>("list_models"),
-  downloadModel: (modelId: string) => invoke<string>("download_whisper_model", { modelId }),
-  cancelModelDownload: () => invoke<void>("cancel_model_download"),
-  getPermissions: () => invoke<PermissionsStatus>("get_permissions"),
-  requestAccessibility: () => invoke<boolean>("request_accessibility_permission"),
-  requestMicrophoneProbe: () => invoke<string>("request_microphone_probe"),
-  openSystemSettings: (pane: "microphone" | "accessibility" | "input_monitoring") =>
-    invoke<void>("open_system_settings", { pane }),
-  getOllamaStatus: () => invoke<OllamaStatus>("get_ollama_status"),
-  testCleanup: (sampleText: string, intensity?: CleanupIntensity) =>
-    invoke<CleanupResult>("test_cleanup", { sampleText, intensity }),
-  startDictation: () => invoke<void>("start_dictation"),
-  stopDictation: () => invoke<void>("stop_dictation"),
-  cancelDictation: () => invoke<void>("cancel_dictation"),
-  copyText: (text: string) => invoke<void>("copy_text_to_clipboard", { text }),
+  getConfig: async (): Promise<AppConfig> => {
+    if (!isTauriRuntime()) return { ...previewConfig };
+    return invoke<AppConfig>("get_config");
+  },
+  saveConfig: async (newConfig: AppConfig): Promise<AppConfig> => {
+    if (!isTauriRuntime()) {
+      previewConfig = { ...newConfig };
+      return { ...previewConfig };
+    }
+    return invoke<AppConfig>("save_config", { newConfig });
+  },
+  getPipelineState: async (): Promise<PipelineStateEvent> => {
+    if (!isTauriRuntime()) {
+      return {
+        phase: "idle",
+        message: null,
+        preview: null,
+        duration_ms: null,
+        cleanup_source: null,
+        hotkey_cap: "⌥ Der",
+        hud_idle_mode: previewConfig.hud_idle_mode,
+      };
+    }
+    return invoke<PipelineStateEvent>("get_pipeline_state");
+  },
+  getHistory: async (): Promise<DictationRecord[]> => {
+    if (!isTauriRuntime()) return [...previewHistory];
+    return invoke<DictationRecord[]>("get_history");
+  },
+  clearHistory: async (): Promise<void> => {
+    if (!isTauriRuntime()) {
+      previewHistory = [];
+      return;
+    }
+    return invoke<void>("clear_history");
+  },
+  listModels: async (): Promise<ModelStatus[]> => {
+    if (!isTauriRuntime()) return PREVIEW_MODELS;
+    return invoke<ModelStatus[]>("list_models");
+  },
+  downloadModel: async (modelId: string): Promise<string> => {
+    if (!isTauriRuntime()) return `/preview/${modelId}.bin`;
+    return invoke<string>("download_whisper_model", { modelId });
+  },
+  cancelModelDownload: async (): Promise<void> => {
+    if (!isTauriRuntime()) return;
+    return invoke<void>("cancel_model_download");
+  },
+  getPermissions: async (): Promise<PermissionsStatus> => {
+    if (!isTauriRuntime()) {
+      return {
+        microphone: "authorized",
+        accessibility: true,
+        hotkey_active: true,
+      };
+    }
+    return invoke<PermissionsStatus>("get_permissions");
+  },
+  requestAccessibility: async (): Promise<boolean> => {
+    if (!isTauriRuntime()) return true;
+    return invoke<boolean>("request_accessibility_permission");
+  },
+  requestMicrophoneProbe: async (): Promise<string> => {
+    if (!isTauriRuntime()) return "authorized";
+    return invoke<string>("request_microphone_probe");
+  },
+  openSystemSettings: async (
+    pane: "microphone" | "accessibility" | "input_monitoring",
+  ): Promise<void> => {
+    if (!isTauriRuntime()) return;
+    return invoke<void>("open_system_settings", { pane });
+  },
+  getOllamaStatus: async (): Promise<OllamaStatus> => {
+    if (!isTauriRuntime()) {
+      return {
+        available: true,
+        url: "http://127.0.0.1:11434",
+        models: ["qwen2.5:3b", "llama3.2:3b"],
+        recommended_model: "qwen2.5:3b",
+      };
+    }
+    return invoke<OllamaStatus>("get_ollama_status");
+  },
+  testCleanup: async (
+    sampleText: string,
+    intensity?: CleanupIntensity,
+  ): Promise<CleanupResult> => {
+    if (!isTauriRuntime()) {
+      return {
+        text: "Nos vemos mañana a las tres en la oficina.",
+        source: "deterministic",
+        elapsed_ms: 4,
+        note: "Vista previa sin backend Tauri",
+      };
+    }
+    return invoke<CleanupResult>("test_cleanup", { sampleText, intensity });
+  },
+  startDictation: async (): Promise<void> => {
+    if (!isTauriRuntime()) return;
+    return invoke<void>("start_dictation");
+  },
+  stopDictation: async (): Promise<void> => {
+    if (!isTauriRuntime()) return;
+    return invoke<void>("stop_dictation");
+  },
+  cancelDictation: async (): Promise<void> => {
+    if (!isTauriRuntime()) return;
+    return invoke<void>("cancel_dictation");
+  },
+  copyText: async (text: string): Promise<void> => {
+    if (!isTauriRuntime()) {
+      await navigator.clipboard?.writeText(text).catch(() => {});
+      return;
+    }
+    return invoke<void>("copy_text_to_clipboard", { text });
+  },
 };

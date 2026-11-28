@@ -42,7 +42,7 @@ impl GlobalHotkeyManager {
 
         #[cfg(target_os = "macos")]
         {
-            return self.spawn_macos_event_tap();
+            self.spawn_macos_event_tap()
         }
 
         #[cfg(not(target_os = "macos"))]

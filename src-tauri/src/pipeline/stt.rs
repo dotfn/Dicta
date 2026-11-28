@@ -20,6 +20,12 @@ pub struct WhisperEngine {
     loaded: Mutex<Option<LoadedModel>>,
 }
 
+impl Default for WhisperEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WhisperEngine {
     pub fn new() -> Self {
         Self {

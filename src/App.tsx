@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api } from "./api";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { api, isTauriRuntime } from "./api";
 import { OnboardingView } from "./components/OnboardingView";
 import { SettingsView } from "./components/SettingsView";
 import type {
@@ -12,11 +13,51 @@ import type {
   PermissionsStatus,
   PipelinePhase,
   PipelineStateEvent,
+  ThemePreference,
 } from "./types";
+
+const THEME_KEY = "dicta-theme";
+
+function readInitialTheme(): ThemePreference {
+  if (typeof window === "undefined") return "system";
+  const forced = new URLSearchParams(window.location.search).get("theme");
+  if (forced === "light" || forced === "dark" || forced === "system") {
+    return forced;
+  }
+  const saved = localStorage.getItem(THEME_KEY);
+  if (saved === "light" || saved === "dark" || saved === "system") {
+    return saved;
+  }
+  return "system";
+}
+
+function applyThemePreference(pref: ThemePreference) {
+  const prefersDark =
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const effective: "light" | "dark" =
+    pref === "system" ? (prefersDark ? "dark" : "light") : pref;
+
+  if (effective === "dark") {
+    document.documentElement.classList.add("dark");
+  } else {
+    document.documentElement.classList.remove("dark");
+  }
+
+  if (isTauriRuntime()) {
+    try {
+      const win = getCurrentWebviewWindow();
+      win.setTheme(pref === "system" ? null : effective).catch(() => {});
+    } catch {
+      // Ignore outside Tauri
+    }
+  }
+}
 
 export function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [phase, setPhase] = useState<PipelinePhase>("idle");
+  const [theme, setTheme] = useState<ThemePreference>(readInitialTheme);
   const [permissions, setPermissions] = useState<PermissionsStatus>({
     microphone: "not_determined",
     accessibility: false,
@@ -33,6 +74,41 @@ export function App() {
   const [downloadProgress, setDownloadProgress] =
     useState<DownloadProgressEvent | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+
+  const handleThemeChange = useCallback((next: ThemePreference) => {
+    setTheme(next);
+    localStorage.setItem(THEME_KEY, next);
+    applyThemePreference(next);
+  }, []);
+
+  useEffect(() => {
+    applyThemePreference(theme);
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      if (theme === "system") {
+        applyThemePreference("system");
+      }
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [theme]);
+
+  // Pause transitions during resize to prevent repaint lag (matches lumus-control)
+  useEffect(() => {
+    let resizeTimer: number;
+    const onResize = () => {
+      document.documentElement.classList.add("resizing");
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        document.documentElement.classList.remove("resizing");
+      }, 150);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.clearTimeout(resizeTimer);
+    };
+  }, []);
 
   const refreshPermissions = useCallback(async () => {
     const perms = await api.getPermissions();
@@ -68,13 +144,27 @@ export function App() {
       })
       .catch((err) => setBannerError(String(err)));
 
+    const onWindowFocus = () => {
+      refreshPermissions().catch(() => {});
+    };
+    window.addEventListener("focus", onWindowFocus);
+
+    if (!isTauriRuntime()) {
+      return () => {
+        window.removeEventListener("focus", onWindowFocus);
+      };
+    }
+
     const unlistenState = listen<PipelineStateEvent>("pipeline-state", (e) => {
       setPhase(e.payload.phase);
     });
 
-    const unlistenRecord = listen<DictationRecord>("dictation-recorded", (e) => {
-      setHistory((prev) => [e.payload, ...prev].slice(0, 20));
-    });
+    const unlistenRecord = listen<DictationRecord>(
+      "dictation-recorded",
+      (e) => {
+        setHistory((prev) => [e.payload, ...prev].slice(0, 20));
+      },
+    );
 
     const unlistenDl = listen<DownloadProgressEvent>(
       "model-download-progress",
@@ -86,11 +176,6 @@ export function App() {
         }
       },
     );
-
-    const onWindowFocus = () => {
-      refreshPermissions().catch(() => {});
-    };
-    window.addEventListener("focus", onWindowFocus);
 
     return () => {
       window.removeEventListener("focus", onWindowFocus);
@@ -146,63 +231,58 @@ export function App() {
 
   if (!config) {
     return (
-      <div className="app-loading">
-        <span className="brand-wordmark">dicta</span>
+      <div className="mac-app mac-app--loading">
+        <div className="mac-loading" data-tauri-drag-region>
+          <span className="mac-loading__title" data-tauri-drag-region>
+            dicta
+          </span>
+        </div>
       </div>
     );
   }
 
+  if (!config.onboarding_completed) {
+    return (
+      <OnboardingView
+        config={config}
+        permissions={permissions}
+        models={models}
+        downloadProgress={downloadProgress}
+        bannerError={bannerError}
+        onDismissError={() => setBannerError(null)}
+        onRefreshPermissions={refreshPermissions}
+        onDownloadModel={handleDownloadModel}
+        onCancelDownload={handleCancelDownload}
+        onUpdateConfig={handleUpdateConfig}
+        onComplete={() =>
+          handleUpdateConfig({ ...config, onboarding_completed: true })
+        }
+      />
+    );
+  }
+
   return (
-    <div className="app-frame">
-      <div className="titlebar-drag" data-tauri-drag-region />
-
-      {bannerError && (
-        <div className="error-banner" role="alert">
-          <span>{bannerError}</span>
-          <button
-            type="button"
-            className="btn-ghost btn-xs"
-            onClick={() => setBannerError(null)}
-          >
-            Cerrar
-          </button>
-        </div>
-      )}
-
-      {!config.onboarding_completed ? (
-        <OnboardingView
-          config={config}
-          permissions={permissions}
-          models={models}
-          downloadProgress={downloadProgress}
-          onRefreshPermissions={refreshPermissions}
-          onDownloadModel={handleDownloadModel}
-          onCancelDownload={handleCancelDownload}
-          onUpdateConfig={handleUpdateConfig}
-          onComplete={() =>
-            handleUpdateConfig({ ...config, onboarding_completed: true })
-          }
-        />
-      ) : (
-        <SettingsView
-          config={config}
-          phase={phase}
-          permissions={permissions}
-          models={models}
-          ollama={ollama}
-          history={history}
-          downloadProgress={downloadProgress}
-          onUpdateConfig={handleUpdateConfig}
-          onRefreshPermissions={refreshPermissions}
-          onRefreshOllama={refreshOllama}
-          onDownloadModel={handleDownloadModel}
-          onCancelDownload={handleCancelDownload}
-          onClearHistory={handleClearHistory}
-          onReopenOnboarding={() =>
-            handleUpdateConfig({ ...config, onboarding_completed: false })
-          }
-        />
-      )}
-    </div>
+    <SettingsView
+      config={config}
+      phase={phase}
+      theme={theme}
+      permissions={permissions}
+      models={models}
+      ollama={ollama}
+      history={history}
+      downloadProgress={downloadProgress}
+      bannerError={bannerError}
+      onDismissError={() => setBannerError(null)}
+      onChangeTheme={handleThemeChange}
+      onUpdateConfig={handleUpdateConfig}
+      onRefreshPermissions={refreshPermissions}
+      onRefreshOllama={refreshOllama}
+      onDownloadModel={handleDownloadModel}
+      onCancelDownload={handleCancelDownload}
+      onClearHistory={handleClearHistory}
+      onReopenOnboarding={() =>
+        handleUpdateConfig({ ...config, onboarding_completed: false })
+      }
+    />
   );
 }

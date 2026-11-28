@@ -9,7 +9,8 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { api } from "../api";
+import { api, isTauriRuntime } from "../api";
+import { DictaTile, IconTile, Row, Section } from "./primitives";
 import type {
   AppConfig,
   DownloadProgressEvent,
@@ -22,6 +23,8 @@ interface OnboardingViewProps {
   permissions: PermissionsStatus;
   models: ModelStatus[];
   downloadProgress: DownloadProgressEvent | null;
+  bannerError: string | null;
+  onDismissError: () => void;
   onRefreshPermissions: () => Promise<void>;
   onDownloadModel: (modelId: string) => Promise<void>;
   onCancelDownload: () => Promise<void>;
@@ -29,11 +32,16 @@ interface OnboardingViewProps {
   onComplete: () => Promise<void>;
 }
 
+const IS_MAC =
+  typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+
 export function OnboardingView({
   config,
   permissions,
   models,
   downloadProgress,
+  bannerError,
+  onDismissError,
   onRefreshPermissions,
   onDownloadModel,
   onCancelDownload,
@@ -43,10 +51,12 @@ export function OnboardingView({
   const [testDraft, setTestDraft] = useState("");
   const [checkingPerms, setCheckingPerms] = useState(false);
 
+  const trafficLights = isTauriRuntime() && IS_MAC;
   const micReady = permissions.microphone === "authorized";
   const axReady = permissions.accessibility;
   const anyModelReady =
     Boolean(config.custom_model_path) || models.some((m) => m.installed);
+  const allReady = micReady && axReady && anyModelReady;
   const isDownloading = downloadProgress?.status === "downloading";
 
   const handleRefreshPerms = async () => {
@@ -72,6 +82,7 @@ export function OnboardingView({
   };
 
   const handlePickCustomModel = async () => {
+    if (!isTauriRuntime()) return;
     const selected = await open({
       multiple: false,
       title: "Seleccionar modelo GGML de Whisper",
@@ -86,233 +97,247 @@ export function OnboardingView({
   };
 
   return (
-    <div className="onboarding-shell">
-      <header className="onboarding-hero">
-        <div className="brand-lockup">
-          <span className="brand-wordmark">dicta</span>
-          <span className="brand-edition">Apple Silicon · Metal</span>
-        </div>
-        <h1 className="onboarding-title">
-          Dictado local, privado y en el acto.
-        </h1>
-        <p className="onboarding-lead">
-          Prepara dos permisos de macOS y descarga un modelo Whisper en tu Mac.
-          Sin nube ni cuentas.
-        </p>
-      </header>
-
-      <div className="onboarding-steps">
-        {/* Step 1: Permissions */}
-        <section className="setup-section">
-          <div className="setup-section-head">
-            <div className="step-index">1</div>
-            <div>
-              <h2>Permisos de macOS</h2>
-              <p className="muted-line">
-                Necesarios para capturar tu voz, detectar el atajo global y pegar
-                en la app activa.
-              </p>
+    <div
+      className={`mac-app mac-app--onboarding ${trafficLights ? "mac-app--traffic" : ""}`}
+    >
+      <main className="mac-main">
+        {/* Toda la cabecera superior sirve para arrastrar la ventana en macOS */}
+        <header
+          className="mac-toolbar mac-toolbar--onboarding"
+          data-tauri-drag-region
+        >
+          <div className="mac-toolbar__titles" data-tauri-drag-region>
+            <div className="mac-toolbar__title" data-tauri-drag-region>
+              Configuración inicial
             </div>
+          </div>
+          <div className="mac-toolgroup">
             <button
               type="button"
-              className="btn-ghost btn-sm"
+              className="mac-toolbtn"
               onClick={handleRefreshPerms}
               disabled={checkingPerms}
+              aria-label="Verificar permisos"
+              title="Verificar permisos"
             >
-              <RefreshCw size={13} className={checkingPerms ? "spin" : ""} />
-              Verificar
+              <RefreshCw
+                size={15}
+                className={checkingPerms ? "mac-spin" : ""}
+              />
             </button>
           </div>
+        </header>
 
-          <div className="perm-list">
-            <div className="perm-row">
-              <div className="perm-info">
-                <Mic size={16} />
-                <div>
-                  <div className="perm-name">Micrófono</div>
-                  <div className="perm-desc">
-                    Captura audio local al mantener pulsado el atajo.
-                  </div>
-                </div>
-              </div>
-              {micReady ? (
-                <span className="status-ok">
-                  <Check size={14} /> Activo
-                </span>
-              ) : (
-                <div className="perm-actions">
-                  <button
-                    type="button"
-                    className="btn-secondary btn-sm"
-                    onClick={handleRequestMic}
-                  >
-                    Solicitar
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost btn-sm"
-                    onClick={() => api.openSystemSettings("microphone")}
-                  >
-                    Abrir Ajustes
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="perm-row">
-              <div className="perm-info">
-                <ShieldCheck size={16} />
-                <div>
-                  <div className="perm-name">Accesibilidad</div>
-                  <div className="perm-desc">
-                    Permite escuchar Option derecha y pegar el texto (⌘V) donde
-                    esté el cursor.
-                  </div>
-                </div>
-              </div>
-              {axReady ? (
-                <span className="status-ok">
-                  <Check size={14} /> Activo
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  onClick={handleRequestAx}
-                >
-                  Activar en Ajustes
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* Step 2: Whisper Model */}
-        <section className="setup-section">
-          <div className="setup-section-head">
-            <div className="step-index">2</div>
-            <div>
-              <h2>Modelo local Whisper (ES / EN)</h2>
-              <p className="muted-line">
-                Se ejecuta en la GPU Metal de tu Mac. Small es el mejor punto de
-                partida.
-              </p>
-            </div>
+        {bannerError && (
+          <div className="mac-banner mac-banner--error" role="alert">
+            <span>{bannerError}</span>
             <button
               type="button"
-              className="btn-ghost btn-sm"
-              onClick={handlePickCustomModel}
+              className="mac-btn mac-btn--compact"
+              onClick={onDismissError}
             >
-              <FolderOpen size={13} /> Usar archivo .bin
+              Cerrar
             </button>
           </div>
+        )}
 
-          <div className="model-grid">
-            {models.map((item) => {
-              const activeDownload =
-                isDownloading && downloadProgress?.model_id === item.spec.id;
-              return (
-                <div
-                  key={item.spec.id}
-                  className={`model-row ${item.installed ? "is-installed" : ""}`}
+        <div className="mac-content">
+          <div className="mac-content__inner mac-content__inner--narrow">
+            <header className="mac-hero">
+              <DictaTile phase="idle" ready={allReady} size="lg" />
+              <div className="mac-hero__text">
+                <h1 className="mac-hero__title">
+                  Dictado local en Apple Silicon
+                </h1>
+                <p className="mac-hero__status">
+                  Prepara dos permisos de macOS y descarga un modelo Whisper.
+                  Sin nube ni cuentas.
+                </p>
+              </div>
+            </header>
+
+            <Section
+              title="1. Permisos de macOS"
+              action={
+                <button
+                  type="button"
+                  className="mac-btn mac-btn--compact"
+                  onClick={handleRefreshPerms}
+                  disabled={checkingPerms}
                 >
-                  <div className="model-meta">
-                    <div className="model-name-row">
-                      <span className="model-name">{item.spec.name}</span>
-                      {item.spec.recommended && (
-                        <span className="tag-recommended">Recomendado</span>
-                      )}
-                      <span className="mono-size">{item.spec.size_mb} MB</span>
-                    </div>
-                    <p className="model-summary">{item.spec.summary}</p>
-                    {activeDownload && (
-                      <div className="progress-wrap">
-                        <div className="progress-track">
-                          <div
-                            className="progress-fill"
-                            style={{
-                              width: `${Math.round(downloadProgress.percent)}%`,
-                            }}
-                          />
-                        </div>
-                        <span className="mono-size">
-                          {Math.round(downloadProgress.percent)}%
+                  <RefreshCw
+                    size={12}
+                    className={checkingPerms ? "mac-spin" : ""}
+                  />{" "}
+                  Verificar
+                </button>
+              }
+            >
+              <Row
+                icon={
+                  <IconTile color="#ff3b30">
+                    <Mic size={14} />
+                  </IconTile>
+                }
+                label="Micrófono"
+                hint="Captura audio local al mantener pulsado el atajo."
+              >
+                {micReady ? (
+                  <span className="mac-status mac-status--ok">
+                    <Check size={14} /> Activo
+                  </span>
+                ) : (
+                  <div className="mac-inline-actions">
+                    <button
+                      type="button"
+                      className="mac-btn mac-btn--primary"
+                      onClick={handleRequestMic}
+                    >
+                      Solicitar
+                    </button>
+                    <button
+                      type="button"
+                      className="mac-btn"
+                      onClick={() => api.openSystemSettings("microphone")}
+                    >
+                      Abrir Ajustes
+                    </button>
+                  </div>
+                )}
+              </Row>
+
+              <Row
+                icon={
+                  <IconTile color="#34c759">
+                    <ShieldCheck size={14} />
+                  </IconTile>
+                }
+                label="Accesibilidad"
+                hint="Escucha Option derecha y pega el texto donde esté el cursor."
+              >
+                {axReady ? (
+                  <span className="mac-status mac-status--ok">
+                    <Check size={14} /> Activo
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="mac-btn mac-btn--primary"
+                    onClick={handleRequestAx}
+                  >
+                    Activar en Ajustes
+                  </button>
+                )}
+              </Row>
+            </Section>
+
+            <Section
+              title="2. Modelo local Whisper (ES / EN)"
+              action={
+                <button
+                  type="button"
+                  className="mac-btn mac-btn--compact"
+                  onClick={handlePickCustomModel}
+                >
+                  <FolderOpen size={12} /> Archivo .bin
+                </button>
+              }
+            >
+              {models.map((item) => {
+                const activeDownload =
+                  isDownloading && downloadProgress?.model_id === item.spec.id;
+                return (
+                  <div key={item.spec.id} className="mac-row mac-row--model">
+                    <div className="mac-row__text">
+                      <div className="mac-model__head">
+                        <span className="mac-row__label">{item.spec.name}</span>
+                        {item.spec.recommended && (
+                          <span className="mac-pill-tag">Recomendado</span>
+                        )}
+                        <span className="mac-mono tabular">
+                          {item.spec.size_mb} MB
                         </span>
                       </div>
-                    )}
+                      <div className="mac-row__hint">{item.spec.summary}</div>
+                      {activeDownload && (
+                        <div className="mac-progress-wrap">
+                          <div className="mac-progress">
+                            <div
+                              className="mac-progress__bar"
+                              style={{
+                                width: `${Math.round(downloadProgress.percent)}%`,
+                              }}
+                            />
+                          </div>
+                          <span className="mac-mono tabular">
+                            {Math.round(downloadProgress.percent)} %
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mac-row__trailing">
+                      {item.installed ? (
+                        <span className="mac-status mac-status--ok">
+                          <Check size={14} /> Listo
+                        </span>
+                      ) : activeDownload ? (
+                        <button
+                          type="button"
+                          className="mac-btn"
+                          onClick={onCancelDownload}
+                        >
+                          <X size={13} /> Cancelar
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="mac-btn"
+                          disabled={isDownloading}
+                          onClick={() => onDownloadModel(item.spec.id)}
+                        >
+                          <Download size={13} /> Descargar
+                        </button>
+                      )}
+                    </div>
                   </div>
+                );
+              })}
+            </Section>
 
-                  <div className="model-action">
-                    {item.installed ? (
-                      <span className="status-ok">
-                        <Check size={14} /> Listo
-                      </span>
-                    ) : activeDownload ? (
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm"
-                        onClick={onCancelDownload}
-                      >
-                        <X size={14} /> Cancelar
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn-secondary btn-sm"
-                        disabled={isDownloading}
-                        onClick={() => onDownloadModel(item.spec.id)}
-                      >
-                        <Download size={13} /> Descargar
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+            <Section
+              title="3. Prueba rápida"
+              footer="Haz clic en el campo, mantén pulsado Option ⌥ derecha, dicta en español o inglés y suelta."
+            >
+              <div className="mac-row mac-row--stack">
+                <textarea
+                  className="mac-textarea"
+                  rows={2}
+                  value={testDraft}
+                  onChange={(e) => setTestDraft(e.target.value)}
+                  placeholder="Tu texto dictado aparecerá aquí…"
+                  aria-label="Campo de prueba de dictado"
+                />
+              </div>
+            </Section>
           </div>
-        </section>
+        </div>
 
-        {/* Step 3: Live test pad */}
-        <section className="setup-section">
-          <div className="setup-section-head">
-            <div className="step-index">3</div>
-            <div>
-              <h2>Prueba rápida</h2>
-              <p className="muted-line">
-                Haz clic en el campo, mantén pulsado{" "}
-                <kbd className="inline-kbd">Option ⌥ derecha</kbd>, habla en
-                español o inglés y suelta.
-              </p>
-            </div>
-          </div>
-          <textarea
-            className="test-pad"
-            rows={2}
-            value={testDraft}
-            onChange={(e) => setTestDraft(e.target.value)}
-            placeholder="Tu texto dictado aparecerá aquí…"
-          />
-        </section>
-      </div>
-
-      <footer className="onboarding-footer">
-        <span className="footer-note">
-          {micReady && axReady && anyModelReady
-            ? "Todo listo para dictar en cualquier app."
-            : "Puedes completar los pasos restantes desde Ajustes cuando quieras."}
-        </span>
-        <div className="footer-actions">
+        <footer className="mac-onboarding-footer">
+          <span className="mac-row__hint">
+            {allReady
+              ? "Todo listo para dictar en cualquier aplicación."
+              : "Puedes completar los pasos restantes desde Ajustes."}
+          </span>
           <button
             type="button"
-            className="btn-primary"
+            className="mac-btn mac-btn--primary"
             onClick={onComplete}
           >
-            {micReady && axReady && anyModelReady
-              ? "Empezar a usar dicta"
-              : "Continuar a Ajustes"}
+            {allReady ? "Empezar a usar dicta" : "Continuar a Ajustes"}
           </button>
-        </div>
-      </footer>
+        </footer>
+      </main>
     </div>
   );
 }

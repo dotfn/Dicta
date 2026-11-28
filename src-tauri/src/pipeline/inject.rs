@@ -1,6 +1,9 @@
+use crate::macos::CursorPrecedingChar;
 use arboard::Clipboard;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
+
+const CONSECUTIVE_FALLBACK_WINDOW: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -16,9 +19,67 @@ pub struct InjectResult {
     pub note: Option<String>,
 }
 
+/// Decides whether a single leading space should be prepended before pasting `next_text`
+/// so consecutive dictations in the same input don't glue together (e.g. `control.Además`).
+pub fn should_prepend_space(
+    preceding: CursorPrecedingChar,
+    prev_text: Option<&str>,
+    elapsed_since_prev: Option<Duration>,
+    same_app: bool,
+    next_text: &str,
+) -> bool {
+    let trimmed = next_text.trim();
+    let Some(first_next) = trimmed.chars().next() else {
+        return false;
+    };
+
+    // Never prepend space before closing punctuation
+    if matches!(
+        first_next,
+        '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '»'
+    ) {
+        return false;
+    }
+
+    match preceding {
+        CursorPrecedingChar::AtStart => false,
+        CursorPrecedingChar::Char(prev_ch) => {
+            if prev_ch.is_whitespace()
+                || matches!(prev_ch, '(' | '[' | '{' | '"' | '\'' | '«' | '¿' | '¡' | '\n' | '\r')
+            {
+                return false;
+            }
+            true
+        }
+        CursorPrecedingChar::Unknown => {
+            if !same_app {
+                return false;
+            }
+            let Some(elapsed) = elapsed_since_prev else {
+                return false;
+            };
+            if elapsed > CONSECUTIVE_FALLBACK_WINDOW {
+                return false;
+            }
+            let Some(prev) = prev_text.map(str::trim).filter(|s| !s.is_empty()) else {
+                return false;
+            };
+            let Some(last_prev) = prev.chars().last() else {
+                return false;
+            };
+            last_prev.is_alphanumeric()
+                || matches!(last_prev, '.' | '!' | '?' | ',' | ';' | ':' | ')' | ']')
+        }
+    }
+}
+
 /// Injects text into the frontmost macOS application by placing it on the pasteboard,
 /// synthesizing Cmd+V via CoreGraphics, and restoring the user's previous clipboard.
-pub fn inject_text(text: &str, auto_paste: bool) -> Result<InjectResult, String> {
+pub fn inject_text(
+    text: &str,
+    auto_paste: bool,
+    prepend_space: bool,
+) -> Result<InjectResult, String> {
     let started = Instant::now();
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -29,13 +90,19 @@ pub fn inject_text(text: &str, auto_paste: bool) -> Result<InjectResult, String>
         });
     }
 
+    let payload = if prepend_space {
+        format!(" {trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+
     let mut clipboard =
         Clipboard::new().map_err(|e| format!("No se pudo acceder al portapapeles: {e}"))?;
 
     let previous_text = clipboard.get_text().ok();
 
     clipboard
-        .set_text(trimmed.to_string())
+        .set_text(if auto_paste { payload } else { trimmed.to_string() })
         .map_err(|e| format!("No se pudo escribir en el portapapeles: {e}"))?;
 
     if !auto_paste {
@@ -51,7 +118,8 @@ pub fn inject_text(text: &str, auto_paste: bool) -> Result<InjectResult, String>
             outcome: InjectOutcome::CopiedOnly,
             elapsed_ms: started.elapsed().as_millis() as u64,
             note: Some(
-                "Copiado al portapapeles. Activa Accesibilidad para pegar automáticamente.".to_string(),
+                "Copiado al portapapeles. Activa Accesibilidad para pegar automáticamente."
+                    .to_string(),
             ),
         });
     }
@@ -101,4 +169,70 @@ fn post_cmd_v() -> Result<(), String> {
 #[cfg(not(target_os = "macos"))]
 fn post_cmd_v() -> Result<(), String> {
     Err("Pegado automático solo soportado en macOS".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepends_space_when_cursor_follows_sentence_period() {
+        assert!(should_prepend_space(
+            CursorPrecedingChar::Char('.'),
+            None,
+            None,
+            false,
+            "Además, la píldora"
+        ));
+    }
+
+    #[test]
+    fn skips_space_at_start_or_after_whitespace_or_before_punctuation() {
+        assert!(!should_prepend_space(
+            CursorPrecedingChar::AtStart,
+            Some("control."),
+            Some(Duration::from_secs(2)),
+            true,
+            "Además"
+        ));
+        assert!(!should_prepend_space(
+            CursorPrecedingChar::Char(' '),
+            Some("control."),
+            Some(Duration::from_secs(2)),
+            true,
+            "Además"
+        ));
+        assert!(!should_prepend_space(
+            CursorPrecedingChar::Char('a'),
+            None,
+            None,
+            true,
+            ", gracias"
+        ));
+    }
+
+    #[test]
+    fn fallback_handles_recent_consecutive_paste_in_same_app() {
+        assert!(should_prepend_space(
+            CursorPrecedingChar::Unknown,
+            Some("parecido a lumus control."),
+            Some(Duration::from_secs(4)),
+            true,
+            "Además, en pantalla"
+        ));
+        assert!(!should_prepend_space(
+            CursorPrecedingChar::Unknown,
+            Some("parecido a lumus control."),
+            Some(Duration::from_secs(4)),
+            false,
+            "Además, en pantalla"
+        ));
+        assert!(!should_prepend_space(
+            CursorPrecedingChar::Unknown,
+            Some("parecido a lumus control."),
+            Some(Duration::from_secs(20)),
+            true,
+            "Además, en pantalla"
+        ));
+    }
 }

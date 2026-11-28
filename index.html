@@ -4,6 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>dicta</title>
+    <link rel="icon" href="data:," />
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var forced = params.get("theme");
+        var saved = forced || localStorage.getItem("dicta-theme") || "system";
+        var isDark =
+          saved === "dark" ||
+          (saved === "system" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (isDark) {
+          document.documentElement.classList.add("dark");
+        }
+        if (window.__TAURI_INTERNALS__ && /Mac/i.test(navigator.userAgent)) {
+          document.documentElement.classList.add("vibrant");
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -143,7 +143,7 @@ pub async fn clean_transcript(
 
     if trimmed.is_empty() || !enabled || intensity == CleanupIntensity::None {
         return CleanupResult {
-            text: trimmed.to_string(),
+            text: normalize_sentence_spacing(trimmed),
             source: CleanupSource::Raw,
             elapsed_ms: started.elapsed().as_millis() as u64,
             note: None,
@@ -189,7 +189,8 @@ pub async fn clean_transcript(
 
     match call_ollama_cleanup(&status.url, &chosen_model, trimmed, intensity).await {
         Ok(candidate) => {
-            let cleaned_candidate = strip_wrapper_quotes(candidate.trim());
+            let cleaned_candidate =
+                normalize_sentence_spacing(&strip_wrapper_quotes(candidate.trim()));
             match validate_against_drift(trimmed, &cleaned_candidate) {
                 Ok(()) => CleanupResult {
                     text: cleaned_candidate,
@@ -198,7 +199,7 @@ pub async fn clean_transcript(
                     note: Some(format!("Pulido con Ollama ({chosen_model})")),
                 },
                 Err(reason) => CleanupResult {
-                    text: trimmed.to_string(),
+                    text: normalize_sentence_spacing(trimmed),
                     source: CleanupSource::DriftFallback,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                     note: Some(format!(
@@ -288,10 +289,7 @@ async fn call_ollama_cleanup(
         .await
         .map_err(|e| format!("Respuesta inválida de Ollama: {e}"))?;
 
-    let content = parsed
-        .message
-        .map(|m| m.content)
-        .unwrap_or_default();
+    let content = parsed.message.map(|m| m.content).unwrap_or_default();
 
     // Strip any accidental <think>...</think> blocks from reasoning models
     let without_think = strip_think_tags(&content);
@@ -313,6 +311,163 @@ fn strip_wrapper_quotes(s: &str) -> String {
         return trimmed[1..trimmed.len() - 1].trim().to_string();
     }
     trimmed.to_string()
+}
+
+/// Inserts a space after sentence-ending punctuation (`.`, `!`, `?`) when glued directly
+/// to the next word (e.g. `control.Además` -> `control. Además`), without corrupting
+/// URLs, domains (`dotfn.dev`), filenames (`tauri.conf.json`), decimals/versions (`v1.2`),
+/// or initialisms (`U.S.A.`, `e.g.`).
+pub fn normalize_sentence_spacing(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut chars = text.char_indices().peekable();
+
+    while let Some((start, ch)) = chars.peek().copied() {
+        if ch.is_whitespace() {
+            out.push(ch);
+            chars.next();
+            continue;
+        }
+        let mut end = start;
+        while let Some((idx, c)) = chars.peek().copied() {
+            if c.is_whitespace() {
+                break;
+            }
+            end = idx + c.len_utf8();
+            chars.next();
+        }
+        let token = &text[start..end];
+        out.push_str(&normalize_token_punctuation(token));
+    }
+
+    out
+}
+
+fn normalize_token_punctuation(token: &str) -> String {
+    let lower = token.to_lowercase();
+    // Skip URLs, emails, paths, identifiers with underscores or query/assignment operators
+    if token.contains("://")
+        || token.contains('@')
+        || token.contains('/')
+        || token.contains('\\')
+        || token.contains('_')
+        || token.contains('=')
+        || lower.starts_with("www.")
+    {
+        return token.to_string();
+    }
+
+    let chars: Vec<char> = token.chars().collect();
+    let len = chars.len();
+    let mut out = String::with_capacity(token.len() + 4);
+
+    for i in 0..len {
+        let c = chars[i];
+        out.push(c);
+
+        if i + 1 >= len {
+            continue;
+        }
+        let next = chars[i + 1];
+        let next_starts_sentence = next.is_alphabetic() || matches!(next, '¡' | '¿');
+
+        if !next_starts_sentence {
+            continue;
+        }
+
+        match c {
+            '!' | '?' => {
+                out.push(' ');
+            }
+            '.' => {
+                let after_ellipsis = i >= 2 && chars[i - 1] == '.' && chars[i - 2] == '.';
+                if after_ellipsis {
+                    out.push(' ');
+                    continue;
+                }
+
+                // Require a letter before the period (skips decimals/versions like v1.2a or 3.14)
+                if i == 0 || !chars[i - 1].is_alphabetic() {
+                    continue;
+                }
+
+                // Preserve initialisms like U.S.A., e.g., i.e.
+                let prev_single_letter = i == 1 || !chars[i - 2].is_alphabetic();
+                let next_single_with_dot = i + 2 < len && chars[i + 2] == '.';
+                let preceded_by_dot = i >= 2 && chars[i - 2] == '.';
+                if prev_single_letter && (next_single_with_dot || preceded_by_dot) {
+                    continue;
+                }
+
+                // Period followed by uppercase or Spanish opening punctuation (e.g. `control.Además`, `listo.¿Vamos?`)
+                if next.is_uppercase() || matches!(next, '¡' | '¿') {
+                    out.push(' ');
+                    continue;
+                }
+
+                // Period followed by lowercase: only split when the right segment clearly looks
+                // like a natural Spanish/accented word (e.g. `control.además`) and not a domain/extension.
+                if next.is_lowercase() {
+                    let mut j = i + 1;
+                    while j < len && chars[j].is_alphabetic() {
+                        j += 1;
+                    }
+                    let has_more_dots = j < len && chars[j] == '.';
+                    if !has_more_dots {
+                        let suffix: String = chars[i + 1..j].iter().collect();
+                        let suffix_has_non_ascii = !suffix.is_ascii();
+                        if suffix_has_non_ascii && !is_common_tld_or_extension(&suffix) {
+                            out.push(' ');
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    out
+}
+
+fn is_common_tld_or_extension(s: &str) -> bool {
+    matches!(
+        s.to_lowercase().as_str(),
+        "com"
+            | "dev"
+            | "app"
+            | "org"
+            | "net"
+            | "io"
+            | "ai"
+            | "co"
+            | "es"
+            | "ar"
+            | "js"
+            | "ts"
+            | "tsx"
+            | "jsx"
+            | "rs"
+            | "json"
+            | "md"
+            | "bin"
+            | "ggml"
+            | "css"
+            | "html"
+            | "py"
+            | "sh"
+            | "dmg"
+            | "txt"
+            | "pdf"
+            | "png"
+            | "svg"
+            | "yml"
+            | "yaml"
+            | "toml"
+            | "conf"
+    )
 }
 
 /// Deterministic, zero-latency ES/EN filler stripper used when Ollama is offline
@@ -351,10 +506,8 @@ pub fn clean_deterministic(raw: &str) -> String {
 
     let re_space_punct =
         RE_SPACE_PUNCT.get_or_init(|| Regex::new(r"\s+([,\.;:!\?])").unwrap());
-    let re_multi_comma =
-        RE_MULTI_COMMA.get_or_init(|| Regex::new(r",\s*,+").unwrap());
-    let re_multi_space =
-        RE_MULTI_SPACE.get_or_init(|| Regex::new(r"\s{2,}").unwrap());
+    let re_multi_comma = RE_MULTI_COMMA.get_or_init(|| Regex::new(r",\s*,+").unwrap());
+    let re_multi_space = RE_MULTI_SPACE.get_or_init(|| Regex::new(r"\s{2,}").unwrap());
 
     let mut out = raw.trim().to_string();
     out = re_start.replace(&out, "").to_string();
@@ -365,11 +518,14 @@ pub fn clean_deterministic(raw: &str) -> String {
 
     out = re_multi_comma.replace_all(&out, ",").to_string();
     out = re_space_punct.replace_all(&out, "$1").to_string();
+    out = normalize_sentence_spacing(&out);
     out = re_multi_space.replace_all(&out, " ").to_string();
-    out = out.trim_matches(|c: char| c.is_whitespace() || c == ',').to_string();
+    out = out
+        .trim_matches(|c: char| c.is_whitespace() || c == ',')
+        .to_string();
 
     if out.is_empty() {
-        return raw.trim().to_string();
+        return normalize_sentence_spacing(raw.trim());
     }
 
     capitalize_first(&out)
@@ -518,6 +674,35 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_missing_space_after_sentence_punctuation() {
+        assert_eq!(
+            clean_deterministic("parecido a lumus control.Además hay una píldora"),
+            "Parecido a lumus control. Además hay una píldora"
+        );
+        assert_eq!(
+            normalize_sentence_spacing("control.además funciona bien!Vamos?Sí"),
+            "control. además funciona bien! Vamos? Sí"
+        );
+        assert_eq!(
+            normalize_sentence_spacing("Terminé.¿Seguimos?¡Genial!"),
+            "Terminé. ¿Seguimos? ¡Genial!"
+        );
+        assert_eq!(
+            normalize_sentence_spacing("Bueno...vamos a probarlo"),
+            "Bueno... vamos a probarlo"
+        );
+    }
+
+    #[test]
+    fn sentence_spacing_preserves_urls_versions_decimals_and_domains() {
+        let input = "Abre https://dotfn.dev/App, revisa dotfn.dev, tauri.conf.json, dicta.app, v1.2, 3.14 y U.S.A. hoy.";
+        assert_eq!(normalize_sentence_spacing(input), input);
+
+        let email = "Escríbeme a nico@dotfn.dev o entra a www.dotfn.dev ahora.";
+        assert_eq!(normalize_sentence_spacing(email), email);
+    }
+
+    #[test]
     fn drift_guard_allows_self_correction_and_filler_cleanup() {
         let raw = "eh, nos vemos mañana a las dos, mejor a las tres en la oficina";
         let cleaned = "Nos vemos mañana a las tres en la oficina.";
@@ -527,7 +712,8 @@ mod tests {
     #[test]
     fn drift_guard_rejects_question_answering() {
         let raw = "Cuál es la capital de Francia";
-        let hallucinated = "La capital de Francia es París, una ciudad europea famosa por la Torre Eiffel.";
+        let hallucinated =
+            "La capital de Francia es París, una ciudad europea famosa por la Torre Eiffel.";
         assert!(validate_against_drift(raw, hallucinated).is_err());
     }
 

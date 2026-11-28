@@ -77,6 +77,14 @@ pub enum CleanupIntensity {
     Medium,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HudIdleMode {
+    #[default]
+    Hidden,
+    MinimalBar,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -90,7 +98,7 @@ pub struct AppConfig {
     pub ollama_url: String,
     pub ollama_model: String,
     pub auto_paste: bool,
-    pub show_idle_hud: bool,
+    pub hud_idle_mode: HudIdleMode,
     pub onboarding_completed: bool,
 }
 
@@ -107,7 +115,7 @@ impl Default for AppConfig {
             ollama_url: "http://127.0.0.1:11434".to_string(),
             ollama_model: "qwen2.5:3b".to_string(),
             auto_paste: true,
-            show_idle_hud: true,
+            hud_idle_mode: HudIdleMode::Hidden,
             onboarding_completed: false,
         }
     }
@@ -123,7 +131,9 @@ impl AppConfig {
 
     pub fn save(&self, config_path: &Path) -> Result<(), String> {
         if let Some(parent) = config_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("No se pudo crear el directorio de configuración: {e}"))?;
+            fs::create_dir_all(parent).map_err(|e| {
+                format!("No se pudo crear el directorio de configuración: {e}")
+            })?;
         }
         let body = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Error serializando configuración: {e}"))?;
@@ -139,5 +149,33 @@ impl AppConfig {
             }
         }
         crate::models::model_file_path(models_dir, &self.model_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_config_defaults_to_hidden_hud() {
+        let legacy = r#"{
+            "hotkey": "right_option",
+            "show_idle_hud": true,
+            "onboarding_completed": true
+        }"#;
+        let parsed: AppConfig = serde_json::from_str(legacy).expect("parse legacy config");
+        assert_eq!(parsed.hud_idle_mode, HudIdleMode::Hidden);
+        assert!(parsed.onboarding_completed);
+    }
+
+    #[test]
+    fn minimal_bar_mode_roundtrips() {
+        let cfg = AppConfig {
+            hud_idle_mode: HudIdleMode::MinimalBar,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&cfg).unwrap();
+        let parsed: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.hud_idle_mode, HudIdleMode::MinimalBar);
     }
 }

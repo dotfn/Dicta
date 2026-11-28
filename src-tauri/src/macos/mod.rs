@@ -9,6 +9,16 @@ pub struct PermissionsStatus {
     pub hotkey_active: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorPrecedingChar {
+    /// Cursor is at position 0 of the focused text field.
+    AtStart,
+    /// Exact character immediately before the cursor.
+    Char(char),
+    /// Could not inspect focused text field (e.g. non-AX web/Electron field or permission denied).
+    Unknown,
+}
+
 #[cfg(target_os = "macos")]
 pub fn is_accessibility_trusted() -> bool {
     #[link(name = "ApplicationServices", kind = "framework")]
@@ -48,8 +58,8 @@ pub fn prompt_accessibility_permission() -> bool {
 
 #[cfg(target_os = "macos")]
 pub fn microphone_authorization_status() -> String {
+    use objc2::msg_send;
     use objc2::runtime::AnyClass;
-    use objc2::{msg_send};
     use objc2_foundation::NSString;
 
     let Some(cls) = AnyClass::get(c"AVCaptureDevice") else {
@@ -90,6 +100,157 @@ pub fn open_privacy_pane(pane: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub fn frontmost_application_pid() -> Option<i32> {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+
+    let cls = AnyClass::get(c"NSWorkspace")?;
+    let workspace: *const AnyObject = unsafe { msg_send![cls, sharedWorkspace] };
+    if workspace.is_null() {
+        return None;
+    }
+    let app: *const AnyObject = unsafe { msg_send![workspace, frontmostApplication] };
+    if app.is_null() {
+        return None;
+    }
+    let pid: i32 = unsafe { msg_send![app, processIdentifier] };
+    Some(pid)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn frontmost_application_pid() -> Option<i32> {
+    None
+}
+
+/// Inspects the focused macOS UI element via Accessibility API to learn the character
+/// immediately before the caret, so consecutive dictations insert a space only when needed.
+#[cfg(target_os = "macos")]
+pub fn char_before_focused_cursor() -> CursorPrecedingChar {
+    use core_foundation::base::{CFGetTypeID, CFRelease, CFRange, CFTypeRef, TCFType};
+    use core_foundation::string::{
+        CFString, CFStringGetCharacterAtIndex, CFStringGetLength, CFStringGetTypeID, CFStringRef,
+    };
+    use std::ffi::c_void;
+
+    if !is_accessibility_trusted() {
+        return CursorPrecedingChar::Unknown;
+    }
+
+    type AXUIElementRef = *const c_void;
+    type AXValueRef = *const c_void;
+
+    const K_AX_VALUE_CF_RANGE_TYPE: u32 = 4;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+        fn AXUIElementCopyAttributeValue(
+            element: AXUIElementRef,
+            attribute: CFStringRef,
+            value: *mut CFTypeRef,
+        ) -> i32;
+        fn AXValueGetValue(value: AXValueRef, value_type: u32, value_ptr: *mut c_void) -> bool;
+    }
+
+    struct CfGuard(CFTypeRef);
+    impl Drop for CfGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    let system_wide = CfGuard(unsafe { AXUIElementCreateSystemWide() });
+    if system_wide.0.is_null() {
+        return CursorPrecedingChar::Unknown;
+    }
+
+    let attr_focused = CFString::new("AXFocusedUIElement");
+    let mut focused_raw: CFTypeRef = std::ptr::null();
+    let err = unsafe {
+        AXUIElementCopyAttributeValue(
+            system_wide.0,
+            attr_focused.as_concrete_TypeRef(),
+            &mut focused_raw,
+        )
+    };
+    if err != 0 || focused_raw.is_null() {
+        return CursorPrecedingChar::Unknown;
+    }
+    let focused = CfGuard(focused_raw);
+
+    let attr_range = CFString::new("AXSelectedTextRange");
+    let mut range_val_raw: CFTypeRef = std::ptr::null();
+    let err = unsafe {
+        AXUIElementCopyAttributeValue(
+            focused.0,
+            attr_range.as_concrete_TypeRef(),
+            &mut range_val_raw,
+        )
+    };
+    if err != 0 || range_val_raw.is_null() {
+        return CursorPrecedingChar::Unknown;
+    }
+    let range_val = CfGuard(range_val_raw);
+
+    let mut range = CFRange {
+        location: 0,
+        length: 0,
+    };
+    let ok = unsafe {
+        AXValueGetValue(
+            range_val.0,
+            K_AX_VALUE_CF_RANGE_TYPE,
+            (&mut range as *mut CFRange).cast::<c_void>(),
+        )
+    };
+    if !ok || range.location < 0 {
+        return CursorPrecedingChar::Unknown;
+    }
+    if range.location == 0 {
+        return CursorPrecedingChar::AtStart;
+    }
+
+    let attr_value = CFString::new("AXValue");
+    let mut text_raw: CFTypeRef = std::ptr::null();
+    let err = unsafe {
+        AXUIElementCopyAttributeValue(
+            focused.0,
+            attr_value.as_concrete_TypeRef(),
+            &mut text_raw,
+        )
+    };
+    if err != 0 || text_raw.is_null() {
+        return CursorPrecedingChar::Unknown;
+    }
+    let text_guard = CfGuard(text_raw);
+
+    unsafe {
+        if CFGetTypeID(text_guard.0) != CFStringGetTypeID() {
+            return CursorPrecedingChar::Unknown;
+        }
+        let cf_str = text_guard.0 as CFStringRef;
+        let len = CFStringGetLength(cf_str);
+        if range.location > len {
+            return CursorPrecedingChar::Unknown;
+        }
+        let prev_unit = CFStringGetCharacterAtIndex(cf_str, range.location - 1);
+        if let Some(ch) = char::from_u32(u32::from(prev_unit)) {
+            CursorPrecedingChar::Char(ch)
+        } else {
+            // Surrogate pair (e.g. emoji right before cursor): treat as non-whitespace word char
+            CursorPrecedingChar::Char('a')
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn char_before_focused_cursor() -> CursorPrecedingChar {
+    CursorPrecedingChar::Unknown
+}
+
 /// Configures the floating HUD window so it stays on top of every Space and fullscreen app,
 /// never hides when dicta is inactive, and never steals focus or mouse clicks.
 pub fn configure_hud_window(window: &WebviewWindow) {
@@ -121,20 +282,70 @@ pub fn configure_hud_window(window: &WebviewWindow) {
     }
 }
 
+/// Shows the HUD window above all spaces without making it key or activating dicta.
+pub fn show_hud_no_focus(window: &WebviewWindow) {
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        configure_hud_window(&win);
+
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::msg_send;
+            use objc2_app_kit::NSWindow;
+
+            if let Ok(raw_ptr) = win.ns_window() {
+                if !raw_ptr.is_null() {
+                    unsafe {
+                        let ns_win = &*(raw_ptr as *const NSWindow);
+                        let _: () = msg_send![ns_win, orderFrontRegardless];
+                    }
+                    return;
+                }
+            }
+        }
+
+        let _ = win.show();
+    });
+}
+
+/// Hides the HUD window natively without disturbing the frontmost application's focus.
+pub fn hide_hud_window(window: &WebviewWindow) {
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::msg_send;
+            use objc2::runtime::AnyObject;
+            use objc2_app_kit::NSWindow;
+
+            if let Ok(raw_ptr) = win.ns_window() {
+                if !raw_ptr.is_null() {
+                    unsafe {
+                        let ns_win = &*(raw_ptr as *const NSWindow);
+                        let _: () = msg_send![ns_win, orderOut: std::ptr::null::<AnyObject>()];
+                    }
+                    return;
+                }
+            }
+        }
+
+        let _ = win.hide();
+    });
+}
+
 pub fn position_hud_bottom_center(window: &WebviewWindow) {
     let Ok(Some(monitor)) = window.primary_monitor() else {
         return;
     };
     let scale = monitor.scale_factor();
-    let mon_size = monitor.size();
-    let mon_pos = monitor.position();
+    let work = monitor.work_area();
 
-    let hud_w = (320.0 * scale) as i32;
-    let hud_h = (84.0 * scale) as i32;
-    let bottom_margin = (72.0 * scale) as i32;
+    let hud_w = (280.0 * scale) as i32;
+    let hud_h = (60.0 * scale) as i32;
+    let bottom_margin = (10.0 * scale) as i32;
 
-    let x = mon_pos.x + ((mon_size.width as i32 - hud_w) / 2);
-    let y = mon_pos.y + (mon_size.height as i32 - hud_h - bottom_margin);
+    let x = work.position.x + ((work.size.width as i32 - hud_w) / 2);
+    let y = work.position.y + (work.size.height as i32 - hud_h - bottom_margin);
 
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }

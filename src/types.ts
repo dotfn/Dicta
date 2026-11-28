@@ -8,6 +8,8 @@ export type HotkeyChoice =
 export type TriggerMode = "hold" | "toggle";
 export type LanguageChoice = "auto" | "es" | "en";
 export type CleanupIntensity = "none" | "light" | "medium";
+export type HudIdleMode = "hidden" | "minimal_bar";
+export type ThemePreference = "system" | "light" | "dark";
 
 export type PipelinePhase =
   | "idle"
@@ -37,7 +39,7 @@ export interface AppConfig {
   ollama_url: string;
   ollama_model: string;
   auto_paste: boolean;
-  show_idle_hud: boolean;
+  hud_idle_mode: HudIdleMode;
   onboarding_completed: boolean;
 }
 
@@ -48,7 +50,7 @@ export interface PipelineStateEvent {
   duration_ms: number | null;
   cleanup_source: CleanupSource | null;
   hotkey_cap: string;
-  show_idle_hud: boolean;
+  hud_idle_mode: HudIdleMode;
 }
 
 export interface PipelineMetrics {
@@ -96,7 +98,13 @@ export interface DownloadProgressEvent {
 }
 
 export interface PermissionsStatus {
-  microphone: "authorized" | "not_determined" | "denied" | "restricted" | "unknown" | string;
+  microphone:
+    | "authorized"
+    | "not_determined"
+    | "denied"
+    | "restricted"
+    | "unknown"
+    | string;
   accessibility: boolean;
   hotkey_active: boolean;
 }
@@ -115,7 +123,11 @@ export interface CleanupResult {
   note: string | null;
 }
 
-export const HOTKEY_OPTIONS: { value: HotkeyChoice; label: string; cap: string }[] = [
+export const HOTKEY_OPTIONS: {
+  value: HotkeyChoice;
+  label: string;
+  cap: string;
+}[] = [
   { value: "right_option", label: "Option derecha", cap: "⌥ Der" },
   { value: "left_option", label: "Option izquierda", cap: "⌥ Izq" },
   { value: "right_command", label: "Command derecha", cap: "⌘ Der" },

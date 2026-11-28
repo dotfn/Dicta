@@ -4,13 +4,15 @@ pub mod macos;
 pub mod models;
 pub mod pipeline;
 
-use crate::config::{AppConfig, CleanupIntensity};
+use crate::config::{AppConfig, CleanupIntensity, HudIdleMode};
 use crate::hotkey::{GlobalHotkeyManager, HotkeyEvent};
 use crate::macos::PermissionsStatus;
-use crate::models::{ModelStatus};
+use crate::models::ModelStatus;
 use crate::pipeline::capture::AudioCapturer;
-use crate::pipeline::cleanup::{check_ollama_status, clean_transcript, CleanupResult, CleanupSource, OllamaStatus};
-use crate::pipeline::inject::{inject_text, InjectOutcome};
+use crate::pipeline::cleanup::{
+    check_ollama_status, clean_transcript, CleanupResult, CleanupSource, OllamaStatus,
+};
+use crate::pipeline::inject::{inject_text, should_prepend_space, InjectOutcome};
 use crate::pipeline::stt::WhisperEngine;
 use crate::pipeline::{DictationRecord, PipelineMetrics, PipelinePhase, PipelineStateEvent};
 
@@ -28,6 +30,13 @@ use uuid::Uuid;
 
 const MAX_HISTORY: usize = 20;
 
+#[derive(Debug, Clone)]
+pub struct LastInjection {
+    pub text: String,
+    pub at: Instant,
+    pub app_pid: Option<i32>,
+}
+
 pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub config_path: PathBuf,
@@ -36,6 +45,7 @@ pub struct AppState {
     pub whisper: Arc<WhisperEngine>,
     pub phase: Arc<Mutex<PipelinePhase>>,
     pub history: Arc<Mutex<VecDeque<DictationRecord>>>,
+    pub last_injection: Arc<Mutex<Option<LastInjection>>>,
     pub download_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     pub hotkey_manager: Mutex<Option<Arc<GlobalHotkeyManager>>>,
 }
@@ -72,9 +82,10 @@ impl AppState {
             duration_ms,
             cleanup_source,
             hotkey_cap: cfg.hotkey.short_cap().to_string(),
-            show_idle_hud: cfg.show_idle_hud,
+            hud_idle_mode: cfg.hud_idle_mode,
         };
         let _ = app.emit("pipeline-state", payload);
+        sync_hud_visibility(app, phase, cfg.hud_idle_mode);
     }
 
     pub fn push_history(&self, app: &AppHandle, record: DictationRecord) {
@@ -86,6 +97,31 @@ impl AppState {
         }
         let _ = app.emit("dictation-recorded", record);
     }
+}
+
+fn sync_hud_visibility(app: &AppHandle, phase: PipelinePhase, idle_mode: HudIdleMode) {
+    let Some(hud) = app.get_webview_window("hud") else {
+        return;
+    };
+
+    if phase != PipelinePhase::Idle || idle_mode == HudIdleMode::MinimalBar {
+        macos::show_hud_no_focus(&hud);
+        return;
+    }
+
+    // Idle + Hidden: allow CSS fade-out transition to finish before ordering out natively
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let st = app_clone.state::<AppState>();
+        if st.current_phase() == PipelinePhase::Idle
+            && st.snapshot_config().hud_idle_mode == HudIdleMode::Hidden
+        {
+            if let Some(hud_win) = app_clone.get_webview_window("hud") {
+                macos::hide_hud_window(&hud_win);
+            }
+        }
+    });
 }
 
 fn begin_recording(app: &AppHandle) -> Result<(), String> {
@@ -252,17 +288,42 @@ fn finish_recording_and_process(app: AppHandle) {
         )
         .await;
 
-        // 3. Inject at cursor / clipboard
+        // 3. Inject at cursor / clipboard (preserving natural spacing on consecutive dictations)
         let text_to_inject = cleaned.text.clone();
         let auto_paste = cfg.auto_paste;
+        let prev_injection = app
+            .state::<AppState>()
+            .last_injection
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+
         let inject_res = tauri::async_runtime::spawn_blocking(move || {
-            inject_text(&text_to_inject, auto_paste)
+            let frontmost_pid = macos::frontmost_application_pid();
+            let preceding = macos::char_before_focused_cursor();
+            let same_app = match (
+                frontmost_pid,
+                prev_injection.as_ref().and_then(|p| p.app_pid),
+            ) {
+                (Some(curr), Some(prev)) => curr == prev,
+                _ => false,
+            };
+            let prepend_space = auto_paste
+                && should_prepend_space(
+                    preceding,
+                    prev_injection.as_ref().map(|p| p.text.as_str()),
+                    prev_injection.as_ref().map(|p| p.at.elapsed()),
+                    same_app,
+                    &text_to_inject,
+                );
+            let res = inject_text(&text_to_inject, auto_paste, prepend_space);
+            (res, frontmost_pid)
         })
         .await;
 
-        let (inject_outcome, inject_ms, inject_note) = match inject_res {
-            Ok(Ok(res)) => (res.outcome, res.elapsed_ms, res.note),
-            Ok(Err(err)) => {
+        let (inject_outcome, inject_ms, inject_note, frontmost_pid) = match inject_res {
+            Ok((Ok(res), pid)) => (res.outcome, res.elapsed_ms, res.note, pid),
+            Ok((Err(err), _)) => {
                 let st = app.state::<AppState>();
                 st.set_phase(&app, PipelinePhase::Error, Some(err), None, None, None);
                 schedule_reset_to_idle(app.clone(), Duration::from_millis(3200));
@@ -283,6 +344,17 @@ fn finish_recording_and_process(app: AppHandle) {
             }
         };
 
+        let st = app.state::<AppState>();
+        if inject_outcome == InjectOutcome::Pasted {
+            if let Ok(mut guard) = st.last_injection.lock() {
+                *guard = Some(LastInjection {
+                    text: cleaned.text.clone(),
+                    at: Instant::now(),
+                    app_pid: frontmost_pid,
+                });
+            }
+        }
+
         let total_ms = pipeline_start.elapsed().as_millis() as u64;
         let record = DictationRecord {
             id: Uuid::new_v4().to_string(),
@@ -300,12 +372,16 @@ fn finish_recording_and_process(app: AppHandle) {
             },
         };
 
-        let st = app.state::<AppState>();
         st.push_history(&app, record);
 
         let done_msg = match inject_outcome {
-            InjectOutcome::Pasted => Some(format!("Pegado · {} ms", stt.elapsed_ms + cleaned.elapsed_ms)),
-            InjectOutcome::CopiedOnly => inject_note.or_else(|| Some("Copiado al portapapeles".to_string())),
+            InjectOutcome::Pasted => Some(format!(
+                "Pegado · {} ms",
+                stt.elapsed_ms + cleaned.elapsed_ms
+            )),
+            InjectOutcome::CopiedOnly => {
+                inject_note.or_else(|| Some("Copiado al portapapeles".to_string()))
+            }
             InjectOutcome::Empty => None,
         };
 
@@ -318,7 +394,7 @@ fn finish_recording_and_process(app: AppHandle) {
             Some(cleaned.source),
         );
 
-        schedule_reset_to_idle(app.clone(), Duration::from_millis(1650));
+        schedule_reset_to_idle(app.clone(), Duration::from_millis(1250));
     });
 }
 
@@ -408,7 +484,7 @@ fn save_config(
         state.whisper.invalidate_cache();
     }
 
-    // Re-broadcast idle HUD visibility & hotkey cap immediately
+    // Re-broadcast idle HUD mode & hotkey cap immediately and sync window visibility
     let phase = state.current_phase();
     state.set_phase(&app, phase, None, None, None, None);
 
@@ -425,7 +501,7 @@ fn get_pipeline_state(state: State<'_, AppState>) -> PipelineStateEvent {
         duration_ms: None,
         cleanup_source: None,
         hotkey_cap: cfg.hotkey.short_cap().to_string(),
-        show_idle_hud: cfg.show_idle_hud,
+        hud_idle_mode: cfg.hud_idle_mode,
     }
 }
 
@@ -582,9 +658,16 @@ fn copy_text_to_clipboard(text: String) -> Result<(), String> {
 // ============================================================================
 
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let toggle_item = MenuItem::with_id(app, "toggle", "Iniciar / Detener dictado", true, None::<&str>)?;
+    let toggle_item =
+        MenuItem::with_id(app, "toggle", "Iniciar / Detener dictado", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Abrir dicta…", true, None::<&str>)?;
-    let hud_item = MenuItem::with_id(app, "reposition_hud", "Centrar HUD flotante", true, None::<&str>)?;
+    let hud_item = MenuItem::with_id(
+        app,
+        "reposition_hud",
+        "Centrar HUD flotante",
+        true,
+        None::<&str>,
+    )?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Salir de dicta", true, None::<&str>)?;
 
@@ -612,7 +695,12 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             "reposition_hud" => {
                 if let Some(hud) = app.get_webview_window("hud") {
                     macos::configure_hud_window(&hud);
-                    let _ = hud.show();
+                    let st = app.state::<AppState>();
+                    if st.current_phase() != PipelinePhase::Idle
+                        || st.snapshot_config().hud_idle_mode == HudIdleMode::MinimalBar
+                    {
+                        macos::show_hud_no_focus(&hud);
+                    }
                 }
             }
             "quit" => {
@@ -650,6 +738,7 @@ pub fn run() {
             let _ = std::fs::create_dir_all(&models_dir);
 
             let loaded_config = AppConfig::load(&config_path);
+            let initial_hud_mode = loaded_config.hud_idle_mode;
             let config_arc = Arc::new(RwLock::new(loaded_config));
 
             let handle_for_hotkey = app.handle().clone();
@@ -668,6 +757,7 @@ pub fn run() {
                 whisper: Arc::new(WhisperEngine::new()),
                 phase: Arc::new(Mutex::new(PipelinePhase::Idle)),
                 history: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_HISTORY))),
+                last_injection: Arc::new(Mutex::new(None)),
                 download_cancel: Arc::new(Mutex::new(None)),
                 hotkey_manager: Mutex::new(Some(hotkey_mgr)),
             };
@@ -676,6 +766,11 @@ pub fn run() {
 
             if let Some(hud) = app.get_webview_window("hud") {
                 macos::configure_hud_window(&hud);
+                if initial_hud_mode == HudIdleMode::MinimalBar {
+                    macos::show_hud_no_focus(&hud);
+                } else {
+                    macos::hide_hud_window(&hud);
+                }
             }
 
             // Closing the main settings window hides it so dicta keeps running in the menu bar

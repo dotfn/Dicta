@@ -3,6 +3,7 @@ pub mod cleanup;
 pub mod inject;
 pub mod stt;
 
+use crate::config::HudIdleMode;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +25,7 @@ pub struct PipelineStateEvent {
     pub duration_ms: Option<u64>,
     pub cleanup_source: Option<cleanup::CleanupSource>,
     pub hotkey_cap: String,
-    pub show_idle_hud: bool,
+    pub hud_idle_mode: HudIdleMode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

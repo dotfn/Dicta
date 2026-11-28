@@ -3,19 +3,33 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   Check,
   Clock,
+  Compass,
   Copy,
   Cpu,
   Download,
   FolderOpen,
+  Globe,
+  Keyboard,
   Mic,
+  PanelLeft,
   RefreshCw,
   ShieldCheck,
   Sliders,
   Sparkles,
+  SunMoon,
   Trash2,
+  TriangleAlert,
   X,
 } from "lucide-react";
-import { api } from "../api";
+import { api, isTauriRuntime } from "../api";
+import {
+  DictaTile,
+  IconTile,
+  Row,
+  Section,
+  Segmented,
+  Switch,
+} from "./primitives";
 import {
   HOTKEY_OPTIONS,
   type AppConfig,
@@ -24,11 +38,14 @@ import {
   type CleanupSource,
   type DictationRecord,
   type DownloadProgressEvent,
+  type HudIdleMode,
   type LanguageChoice,
   type ModelStatus,
   type OllamaStatus,
   type PermissionsStatus,
   type PipelinePhase,
+  type ThemePreference,
+  type TriggerMode,
 } from "../types";
 
 type TabId = "general" | "stt" | "cleanup" | "history";
@@ -36,11 +53,15 @@ type TabId = "general" | "stt" | "cleanup" | "history";
 interface SettingsViewProps {
   config: AppConfig;
   phase: PipelinePhase;
+  theme: ThemePreference;
   permissions: PermissionsStatus;
   models: ModelStatus[];
   ollama: OllamaStatus;
   history: DictationRecord[];
   downloadProgress: DownloadProgressEvent | null;
+  bannerError: string | null;
+  onDismissError: () => void;
+  onChangeTheme: (next: ThemePreference) => void;
   onUpdateConfig: (next: AppConfig) => Promise<void>;
   onRefreshPermissions: () => Promise<void>;
   onRefreshOllama: () => Promise<void>;
@@ -50,6 +71,9 @@ interface SettingsViewProps {
   onReopenOnboarding: () => Promise<void>;
 }
 
+const IS_MAC =
+  typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+
 const SOURCE_LABELS: Record<CleanupSource, string> = {
   ollama: "Ollama",
   deterministic: "Local ES/EN",
@@ -58,14 +82,48 @@ const SOURCE_LABELS: Record<CleanupSource, string> = {
   ollama_unavailable_fallback: "Fallback local ES/EN",
 };
 
+const TAB_META: Record<TabId, { title: string; subtitle: string }> = {
+  general: { title: "General", subtitle: "" },
+  stt: {
+    title: "Motor STT",
+    subtitle: "Metal Whisper en Apple Silicon",
+  },
+  cleanup: {
+    title: "Limpieza",
+    subtitle: "Muletillas, puntuación y autocorrecciones",
+  },
+  history: {
+    title: "Historial",
+    subtitle: "Solo en memoria durante esta sesión",
+  },
+};
+
+function initialTab(): TabId {
+  if (typeof window === "undefined") return "general";
+  const view = new URLSearchParams(window.location.search).get("view");
+  if (
+    view === "general" ||
+    view === "stt" ||
+    view === "cleanup" ||
+    view === "history"
+  ) {
+    return view;
+  }
+  return "general";
+}
+
 export function SettingsView({
   config,
   phase,
+  theme,
   permissions,
   models,
   ollama,
   history,
   downloadProgress,
+  bannerError,
+  onDismissError,
+  onChangeTheme,
   onUpdateConfig,
   onRefreshPermissions,
   onRefreshOllama,
@@ -74,20 +132,76 @@ export function SettingsView({
   onClearHistory,
   onReopenOnboarding,
 }: SettingsViewProps) {
-  const [tab, setTab] = useState<TabId>("general");
+  const [tab, setTab] = useState<TabId>(initialTab);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sampleText, setSampleText] = useState(
-    "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina",
+    "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina.Además revisa dotfn.dev",
   );
   const [sampleResult, setSampleResult] = useState<CleanupResult | null>(null);
   const [testingCleanup, setTestingCleanup] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const isDownloading = downloadProgress?.status === "downloading";
+  const trafficLights = isTauriRuntime() && IS_MAC;
+
+  const activeModel = models.find((m) => m.spec.id === config.model_id);
+  const activeModelInstalled =
+    Boolean(config.custom_model_path) || Boolean(activeModel?.installed);
+  const permsReady =
+    permissions.microphone === "authorized" && permissions.accessibility;
+  const systemReady = activeModelInstalled && permsReady;
+  const hotkeyOption =
+    HOTKEY_OPTIONS.find((h) => h.value === config.hotkey) ?? HOTKEY_OPTIONS[0];
+
+  const statusText =
+    phase === "recording"
+      ? "Escuchando"
+      : phase === "transcribing"
+        ? "Transcribiendo"
+        : phase === "cleaning"
+          ? "Puliendo texto"
+          : phase === "done"
+            ? "Texto pegado"
+            : phase === "error"
+              ? "Revisar aviso"
+              : !activeModelInstalled
+                ? "Falta modelo Whisper"
+                : !permsReady
+                  ? "Permisos pendientes"
+                  : `Listo · ${hotkeyOption.cap}`;
+
+  const statusDot =
+    phase === "recording" || phase === "error"
+      ? "mac-dot--bad"
+      : phase === "transcribing" ||
+          phase === "cleaning" ||
+          !activeModelInstalled ||
+          !permsReady
+        ? "mac-dot--warn"
+        : "mac-dot--ok";
+
+  const navigate = (next: TabId) => {
+    setTab(next);
+    setSidebarOpen(false);
+  };
+
+  const handleToolbarRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([onRefreshPermissions(), onRefreshOllama()]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleCopy = async (id: string, text: string) => {
     await api.copyText(text);
     setCopiedId(id);
-    setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1400);
+    window.setTimeout(
+      () => setCopiedId((curr) => (curr === id ? null : curr)),
+      1400,
+    );
   };
 
   const handleRunCleanupTest = async () => {
@@ -101,6 +215,7 @@ export function SettingsView({
   };
 
   const handlePickCustomModel = async () => {
+    if (!isTauriRuntime()) return;
     const selected = await open({
       multiple: false,
       title: "Seleccionar archivo GGML (.bin)",
@@ -111,71 +226,111 @@ export function SettingsView({
     }
   };
 
-  const activeModelInstalled =
-    Boolean(config.custom_model_path) ||
-    models.some((m) => m.spec.id === config.model_id && m.installed);
-
   return (
-    <div className="settings-layout">
-      <aside className="settings-rail" aria-label="Secciones">
-        <div className="rail-brand">
-          <span className="brand-wordmark">dicta</span>
-          <span className="rail-status">
-            <span className={`status-dot dot-${phase}`} />
-            {phase === "recording"
-              ? "Grabando"
-              : phase === "transcribing"
-                ? "Transcribiendo"
-                : phase === "cleaning"
-                  ? "Puliendo"
-                  : activeModelInstalled
-                    ? "Listo"
-                    : "Sin modelo"}
-          </span>
-        </div>
+    <div className={`mac-app ${trafficLights ? "mac-app--traffic" : ""}`}>
+      <button
+        type="button"
+        className={`mac-scrim ${sidebarOpen ? "is-open" : ""}`}
+        aria-label="Cerrar barra lateral"
+        onClick={() => setSidebarOpen(false)}
+      />
 
-        <nav className="rail-nav">
+      <aside
+        className={`mac-sidebar ${sidebarOpen ? "is-open" : ""}`}
+        aria-label="Navegación principal"
+      >
+        {/* Zona superior arrastrable reservada para los botones de ventana de macOS */}
+        <div
+          data-tauri-drag-region
+          className={`mac-sidebar__top ${trafficLights ? "mac-sidebar__top--traffic" : ""}`}
+        />
+
+        <div className="mac-nav">
+          <div className="mac-nav__brand" data-tauri-drag-region>
+            <span className="mac-nav__brand-name" data-tauri-drag-region>
+              dicta
+            </span>
+            <span className="mac-nav__brand-status" data-tauri-drag-region>
+              <span
+                className={`mac-dot ${statusDot}`}
+                aria-hidden="true"
+                data-tauri-drag-region
+              />
+              {phase === "recording"
+                ? "Grabando"
+                : phase === "transcribing" || phase === "cleaning"
+                  ? "Procesando"
+                  : systemReady
+                    ? "Listo"
+                    : "Atención"}
+            </span>
+          </div>
+
+          <div className="mac-nav__header" data-tauri-drag-region>
+            <span data-tauri-drag-region>Dictado</span>
+          </div>
+
           <button
             type="button"
-            className={`rail-item ${tab === "general" ? "is-active" : ""}`}
-            onClick={() => setTab("general")}
+            className={`mac-nav__item ${tab === "general" ? "is-selected" : ""}`}
+            aria-current={tab === "general" ? "page" : undefined}
+            onClick={() => navigate("general")}
           >
-            <Sliders size={15} />
-            General
+            <span className="mac-nav__glyph">
+              <Sliders size={15} />
+            </span>
+            <span className="mac-nav__label">General</span>
           </button>
+
           <button
             type="button"
-            className={`rail-item ${tab === "stt" ? "is-active" : ""}`}
-            onClick={() => setTab("stt")}
+            className={`mac-nav__item ${tab === "stt" ? "is-selected" : ""}`}
+            aria-current={tab === "stt" ? "page" : undefined}
+            onClick={() => navigate("stt")}
           >
-            <Cpu size={15} />
-            Motor STT
-          </button>
-          <button
-            type="button"
-            className={`rail-item ${tab === "cleanup" ? "is-active" : ""}`}
-            onClick={() => setTab("cleanup")}
-          >
-            <Sparkles size={15} />
-            Limpieza
-          </button>
-          <button
-            type="button"
-            className={`rail-item ${tab === "history" ? "is-active" : ""}`}
-            onClick={() => setTab("history")}
-          >
-            <Clock size={15} />
-            Historial
-            {history.length > 0 && (
-              <span className="rail-count">{history.length}</span>
+            <span className="mac-nav__glyph">
+              <Cpu size={15} />
+            </span>
+            <span className="mac-nav__label">Motor STT</span>
+            {activeModelInstalled && (
+              <span className="mac-nav__meta">
+                {config.custom_model_path ? "GGML" : config.model_id}
+              </span>
             )}
           </button>
-        </nav>
 
-        <div className="rail-footer">
           <button
             type="button"
-            className={`hold-test-btn ${phase === "recording" ? "is-recording" : ""}`}
+            className={`mac-nav__item ${tab === "cleanup" ? "is-selected" : ""}`}
+            aria-current={tab === "cleanup" ? "page" : undefined}
+            onClick={() => navigate("cleanup")}
+          >
+            <span className="mac-nav__glyph">
+              <Sparkles size={15} />
+            </span>
+            <span className="mac-nav__label">Limpieza</span>
+          </button>
+
+          <button
+            type="button"
+            className={`mac-nav__item ${tab === "history" ? "is-selected" : ""}`}
+            aria-current={tab === "history" ? "page" : undefined}
+            onClick={() => navigate("history")}
+          >
+            <span className="mac-nav__glyph">
+              <Clock size={15} />
+            </span>
+            <span className="mac-nav__label">Historial</span>
+            {history.length > 0 && (
+              <span className="mac-nav__meta">{history.length}</span>
+            )}
+          </button>
+        </div>
+
+        <div className="mac-nav__footer">
+          <button
+            type="button"
+            className={`mac-btn mac-btn--full ${phase === "recording" ? "mac-btn--recording" : "mac-btn--primary"}`}
             onMouseDown={() => api.startDictation().catch(() => {})}
             onMouseUp={() => api.stopDictation().catch(() => {})}
             onMouseLeave={() => {
@@ -185,574 +340,701 @@ export function SettingsView({
             }}
           >
             <Mic size={14} />
-            {phase === "recording" ? "Suelta para transcribir" : "Mantén para dictar"}
+            {phase === "recording"
+              ? "Suelta para transcribir"
+              : "Mantén para dictar"}
           </button>
           <button
             type="button"
-            className="rail-link"
+            className="mac-nav__item mac-nav__item--subtle"
             onClick={onReopenOnboarding}
           >
-            Guía de inicio
+            <span className="mac-nav__glyph">
+              <Compass size={15} />
+            </span>
+            <span className="mac-nav__label">Guía de inicio</span>
           </button>
         </div>
       </aside>
 
-      <main className="settings-main">
-        {tab === "general" && (
-          <div className="panel-stack">
-            <header className="panel-header">
-              <h1>General</h1>
-              <p className="muted-line">
-                Atajo global, idioma de dictado y comportamiento de inserción.
-              </p>
-            </header>
+      <main className="mac-main">
+        {/* Barra superior arrastrable al estilo Lumus Control */}
+        <header className="mac-toolbar" data-tauri-drag-region>
+          <button
+            type="button"
+            className="mac-toolbtn mac-toolbtn--menu"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Abrir barra lateral"
+          >
+            <PanelLeft size={17} />
+          </button>
 
-            <section className="field-group">
-              <div className="field-row">
-                <label htmlFor="hotkey-select" className="field-label">
-                  <span>Tecla de dictado</span>
-                  <small>Funciona desde cualquier aplicación de macOS.</small>
-                </label>
-                <select
-                  id="hotkey-select"
-                  className="control-select"
-                  value={config.hotkey}
-                  onChange={(e) =>
-                    onUpdateConfig({
-                      ...config,
-                      hotkey: e.target.value as AppConfig["hotkey"],
-                    })
-                  }
-                >
-                  {HOTKEY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label} ({opt.cap})
-                    </option>
-                  ))}
-                </select>
+          <div className="mac-toolbar__titles" data-tauri-drag-region>
+            {tab !== "general" && (
+              <div className="mac-toolbar__title" data-tauri-drag-region>
+                {TAB_META[tab].title}
               </div>
-
-              <div className="field-row">
-                <div className="field-label">
-                  <span>Modo de activación</span>
-                  <small>
-                    Mantener pulsado para dictar rápido o pulsar para iniciar/detener.
-                  </small>
-                </div>
-                <div className="segmented" role="group" aria-label="Modo de activación">
-                  <button
-                    type="button"
-                    className={config.trigger_mode === "hold" ? "is-selected" : ""}
-                    onClick={() =>
-                      onUpdateConfig({ ...config, trigger_mode: "hold" })
-                    }
-                  >
-                    Mantener
-                  </button>
-                  <button
-                    type="button"
-                    className={config.trigger_mode === "toggle" ? "is-selected" : ""}
-                    onClick={() =>
-                      onUpdateConfig({ ...config, trigger_mode: "toggle" })
-                    }
-                  >
-                    Alternar
-                  </button>
-                </div>
-              </div>
-
-              <div className="field-row">
-                <div className="field-label">
-                  <span>Idioma de dictado</span>
-                  <small>Automático detecta español, inglés o mezcla.</small>
-                </div>
-                <div className="segmented" role="group" aria-label="Idioma">
-                  {(
-                    [
-                      ["auto", "Auto"],
-                      ["es", "Español"],
-                      ["en", "English"],
-                    ] as [LanguageChoice, string][]
-                  ).map(([val, label]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      className={config.language === val ? "is-selected" : ""}
-                      onClick={() =>
-                        onUpdateConfig({ ...config, language: val })
-                      }
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </section>
-
-            <section className="field-group">
-              <div className="field-row">
-                <label htmlFor="auto-paste-toggle" className="field-label">
-                  <span>Pegar automáticamente en el cursor</span>
-                  <small>
-                    Inserta con ⌘V y restaura tu portapapeles anterior.
-                  </small>
-                </label>
-                <input
-                  id="auto-paste-toggle"
-                  type="checkbox"
-                  className="toggle-switch"
-                  checked={config.auto_paste}
-                  onChange={(e) =>
-                    onUpdateConfig({ ...config, auto_paste: e.target.checked })
-                  }
-                />
-              </div>
-
-              <div className="field-row">
-                <label htmlFor="idle-hud-toggle" className="field-label">
-                  <span>Mostrar cápsula HUD en reposo</span>
-                  <small>
-                    Si lo desactivas, la cápsula solo aparece mientras dictas.
-                  </small>
-                </label>
-                <input
-                  id="idle-hud-toggle"
-                  type="checkbox"
-                  className="toggle-switch"
-                  checked={config.show_idle_hud}
-                  onChange={(e) =>
-                    onUpdateConfig({
-                      ...config,
-                      show_idle_hud: e.target.checked,
-                    })
-                  }
-                />
-              </div>
-            </section>
-
-            <section className="field-group">
-              <div className="group-header-inline">
-                <h2>Permisos de macOS</h2>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  onClick={onRefreshPermissions}
-                >
-                  <RefreshCw size={13} /> Comprobar
-                </button>
-              </div>
-              <div className="perm-summary-grid">
-                <div className="perm-chip">
-                  <Mic size={14} />
-                  <span>Micrófono:</span>
-                  <strong>
-                    {permissions.microphone === "authorized"
-                      ? "Autorizado"
-                      : permissions.microphone === "denied"
-                        ? "Denegado"
-                        : "Pendiente"}
-                  </strong>
-                  {permissions.microphone !== "authorized" && (
-                    <button
-                      type="button"
-                      className="link-inline"
-                      onClick={() => api.openSystemSettings("microphone")}
-                    >
-                      Abrir
-                    </button>
-                  )}
-                </div>
-
-                <div className="perm-chip">
-                  <ShieldCheck size={14} />
-                  <span>Accesibilidad:</span>
-                  <strong>
-                    {permissions.accessibility ? "Autorizado" : "Pendiente"}
-                  </strong>
-                  {!permissions.accessibility && (
-                    <button
-                      type="button"
-                      className="link-inline"
-                      onClick={() => api.openSystemSettings("accessibility")}
-                    >
-                      Abrir
-                    </button>
-                  )}
-                </div>
-
-                <div className="perm-chip">
-                  <span>Atajo global:</span>
-                  <strong>
-                    {permissions.hotkey_active ? "Escuchando" : "Inactivo"}
-                  </strong>
-                </div>
-              </div>
-            </section>
-          </div>
-        )}
-
-        {tab === "stt" && (
-          <div className="panel-stack">
-            <header className="panel-header">
-              <h1>Motor STT (Metal Whisper)</h1>
-              <p className="muted-line">
-                whisper.cpp compilado con aceleración GPU Metal nativa en Apple
-                Silicon.
-              </p>
-            </header>
-
-            <div className="model-grid">
-              {models.map((item) => {
-                const selected =
-                  !config.custom_model_path && config.model_id === item.spec.id;
-                const activeDownload =
-                  isDownloading && downloadProgress?.model_id === item.spec.id;
-
-                return (
-                  <div
-                    key={item.spec.id}
-                    className={`model-row ${selected ? "is-selected" : ""}`}
-                  >
-                    <div className="model-meta">
-                      <div className="model-name-row">
-                        <span className="model-name">{item.spec.name}</span>
-                        {item.spec.recommended && (
-                          <span className="tag-recommended">Recomendado</span>
-                        )}
-                        <span className="mono-size">{item.spec.size_mb} MB</span>
-                      </div>
-                      <p className="model-summary">{item.spec.summary}</p>
-                      {activeDownload && (
-                        <div className="progress-wrap">
-                          <div className="progress-track">
-                            <div
-                              className="progress-fill"
-                              style={{
-                                width: `${Math.round(downloadProgress.percent)}%`,
-                              }}
-                            />
-                          </div>
-                          <span className="mono-size">
-                            {Math.round(downloadProgress.percent)}%
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="model-action">
-                      {item.installed ? (
-                        selected ? (
-                          <span className="status-ok">
-                            <Check size={14} /> Activo
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() =>
-                              onUpdateConfig({
-                                ...config,
-                                model_id: item.spec.id,
-                                custom_model_path: null,
-                              })
-                            }
-                          >
-                            Usar
-                          </button>
-                        )
-                      ) : activeDownload ? (
-                        <button
-                          type="button"
-                          className="btn-ghost btn-sm"
-                          onClick={onCancelDownload}
-                        >
-                          <X size={14} /> Cancelar
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          disabled={isDownloading}
-                          onClick={() => onDownloadModel(item.spec.id)}
-                        >
-                          <Download size={13} /> Descargar
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <section className="field-group">
-              <div className="field-row">
-                <div className="field-label">
-                  <span>Modelo GGML personalizado</span>
-                  <small className="mono-path">
-                    {config.custom_model_path ?? "Ninguno seleccionado"}
-                  </small>
-                </div>
-                <div className="row-actions">
-                  {config.custom_model_path && (
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      onClick={() =>
-                        onUpdateConfig({ ...config, custom_model_path: null })
-                      }
-                    >
-                      Quitar
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn-secondary btn-sm"
-                    onClick={handlePickCustomModel}
-                  >
-                    <FolderOpen size={13} /> Elegir archivo…
-                  </button>
-                </div>
-              </div>
-            </section>
-          </div>
-        )}
-
-        {tab === "cleanup" && (
-          <div className="panel-stack">
-            <header className="panel-header">
-              <h1>Limpieza de dictado</h1>
-              <p className="muted-line">
-                Elimina muletillas, aplica autocorrecciones y puntúa sin inventar
-                información.
-              </p>
-            </header>
-
-            <section className="field-group">
-              <div className="field-row">
-                <label htmlFor="cleanup-enabled" className="field-label">
-                  <span>Activar limpieza automática</span>
-                  <small>
-                    Con Ollama activo usa LLM local; sin Ollama usa limpiador
-                    determinista ES/EN.
-                  </small>
-                </label>
-                <input
-                  id="cleanup-enabled"
-                  type="checkbox"
-                  className="toggle-switch"
-                  checked={config.cleanup_enabled}
-                  onChange={(e) =>
-                    onUpdateConfig({
-                      ...config,
-                      cleanup_enabled: e.target.checked,
-                    })
-                  }
-                />
-              </div>
-
-              <div className="field-row">
-                <div className="field-label">
-                  <span>Intensidad</span>
-                  <small>
-                    Suave quita muletillas; Media resuelve autocorrecciones tipo
-                    Wispr.
-                  </small>
-                </div>
-                <div className="segmented" role="group" aria-label="Intensidad">
-                  {(
-                    [
-                      ["none", "Ninguna"],
-                      ["light", "Suave"],
-                      ["medium", "Media"],
-                    ] as [CleanupIntensity, string][]
-                  ).map(([val, label]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      disabled={!config.cleanup_enabled}
-                      className={
-                        config.cleanup_intensity === val ? "is-selected" : ""
-                      }
-                      onClick={() =>
-                        onUpdateConfig({ ...config, cleanup_intensity: val })
-                      }
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </section>
-
-            <section className="field-group">
-              <div className="group-header-inline">
-                <h2>Ollama (opcional)</h2>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  onClick={onRefreshOllama}
-                >
-                  <RefreshCw size={13} /> Detectar
-                </button>
-              </div>
-
-              {ollama.available ? (
-                <div className="ollama-banner is-online">
-                  <span className="status-ok">
-                    <Check size={14} /> Ollama conectado ({ollama.models.length}{" "}
-                    {ollama.models.length === 1 ? "modelo" : "modelos"})
-                  </span>
-                  {ollama.models.length > 0 && (
-                    <div className="field-row compact-row">
-                      <label htmlFor="ollama-model" className="field-label">
-                        <span>Modelo de limpieza</span>
-                      </label>
-                      <select
-                        id="ollama-model"
-                        className="control-select"
-                        value={
-                          ollama.models.includes(config.ollama_model)
-                            ? config.ollama_model
-                            : (ollama.recommended_model ?? ollama.models[0])
-                        }
-                        onChange={(e) =>
-                          onUpdateConfig({
-                            ...config,
-                            ollama_model: e.target.value,
-                          })
-                        }
-                      >
-                        {ollama.models.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="ollama-banner is-offline">
-                  <p>
-                    <strong>Ollama no está corriendo en {config.ollama_url}.</strong>{" "}
-                    dicta seguirá funcionando sin retraso usando limpieza
-                    determinista para español e inglés.
-                  </p>
-                  <p className="muted-line">
-                    Para limpieza inteligente con autocorrecciones, inicia Ollama
-                    y descarga un modelo ligero:{" "}
-                    <code className="inline-code">ollama pull qwen2.5:3b</code>
-                  </p>
-                </div>
-              )}
-            </section>
-
-            <section className="field-group">
-              <div className="group-header-inline">
-                <h2>Probar limpieza</h2>
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  disabled={testingCleanup || !sampleText.trim()}
-                  onClick={handleRunCleanupTest}
-                >
-                  {testingCleanup ? "Procesando…" : "Ejecutar prueba"}
-                </button>
-              </div>
-              <textarea
-                className="test-pad"
-                rows={2}
-                value={sampleText}
-                onChange={(e) => setSampleText(e.target.value)}
-                aria-label="Texto de prueba para limpieza"
-              />
-              {sampleResult && (
-                <div className="cleanup-preview">
-                  <div className="cleanup-preview-meta">
-                    <span>{SOURCE_LABELS[sampleResult.source]}</span>
-                    <span className="mono-size">{sampleResult.elapsed_ms} ms</span>
-                  </div>
-                  <p className="cleanup-preview-text">{sampleResult.text}</p>
-                  {sampleResult.note && (
-                    <small className="muted-line">{sampleResult.note}</small>
-                  )}
-                </div>
-              )}
-            </section>
-          </div>
-        )}
-
-        {tab === "history" && (
-          <div className="panel-stack">
-            <header className="panel-header row-between">
-              <div>
-                <h1>Historial reciente</h1>
-                <p className="muted-line">
-                  Solo en memoria durante esta sesión; nada sale de tu Mac.
-                </p>
-              </div>
-              {history.length > 0 && (
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  onClick={onClearHistory}
-                >
-                  <Trash2 size={13} /> Limpiar
-                </button>
-              )}
-            </header>
-
-            {history.length === 0 ? (
-              <div className="empty-state">
-                <Mic size={22} />
-                <p>Todavía no hay dictados en esta sesión.</p>
-                <small>
-                  Mantén pulsado{" "}
-                  <kbd className="inline-kbd">
-                    {HOTKEY_OPTIONS.find((h) => h.value === config.hotkey)?.cap ??
-                      "⌥ Der"}
-                  </kbd>{" "}
-                  en cualquier app o usa el botón lateral.
-                </small>
-              </div>
-            ) : (
-              <div className="history-list">
-                {history.map((item) => (
-                  <article key={item.id} className="history-item">
-                    <div className="history-top">
-                      <span className="history-source">
-                        {SOURCE_LABELS[item.cleanup_source]}
-                      </span>
-                      <span className="mono-size">
-                        STT {item.metrics.stt_ms} ms · Limpieza{" "}
-                        {item.metrics.cleanup_ms} ms
-                      </span>
-                      <button
-                        type="button"
-                        className="btn-ghost btn-xs"
-                        onClick={() => handleCopy(item.id, item.final_text)}
-                      >
-                        {copiedId === item.id ? (
-                          <>
-                            <Check size={12} /> Copiado
-                          </>
-                        ) : (
-                          <>
-                            <Copy size={12} /> Copiar
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    <p className="history-final">{item.final_text}</p>
-                    {item.raw_text !== item.final_text && (
-                      <p className="history-raw">Original: {item.raw_text}</p>
-                    )}
-                  </article>
-                ))}
+            )}
+            {tab !== "general" && TAB_META[tab].subtitle && (
+              <div className="mac-toolbar__subtitle" data-tauri-drag-region>
+                {TAB_META[tab].subtitle}
               </div>
             )}
           </div>
+
+          <div className="mac-toolgroup">
+            <button
+              type="button"
+              className="mac-toolbtn"
+              onClick={handleToolbarRefresh}
+              disabled={refreshing}
+              aria-label="Comprobar permisos y estado de Ollama"
+              title="Comprobar permisos y estado de Ollama"
+            >
+              <RefreshCw size={15} className={refreshing ? "mac-spin" : ""} />
+            </button>
+          </div>
+        </header>
+
+        {bannerError && (
+          <div className="mac-banner mac-banner--error" role="alert">
+            <span>{bannerError}</span>
+            <button
+              type="button"
+              className="mac-btn mac-btn--compact"
+              onClick={onDismissError}
+            >
+              Cerrar
+            </button>
+          </div>
         )}
+
+        <div className="mac-content">
+          <div className="mac-content__inner">
+            {tab === "general" && (
+              <>
+                <header className="mac-hero">
+                  <DictaTile phase={phase} ready={systemReady} size="lg" />
+                  <div className="mac-hero__text">
+                    <div className="mac-hero__title-row">
+                      <h1 className="mac-hero__title">dicta</h1>
+                    </div>
+                    <p className="mac-hero__status" role="status">
+                      <span
+                        className={`mac-dot ${statusDot}`}
+                        aria-hidden="true"
+                      />
+                      <span>{statusText}</span>
+                    </p>
+                  </div>
+                  <kbd className="mac-kbd">{hotkeyOption.cap}</kbd>
+                </header>
+
+                {!activeModelInstalled && (
+                  <div className="mac-notice" role="status">
+                    <TriangleAlert
+                      size={18}
+                      className="mac-notice__icon"
+                      aria-hidden="true"
+                    />
+                    <div className="mac-row__text">
+                      <div className="mac-row__label">
+                        Falta descargar un modelo Whisper
+                      </div>
+                      <div className="mac-row__hint">
+                        Elige Small o Base en Motor STT para dictar en local.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="mac-btn mac-btn--primary"
+                      onClick={() => navigate("stt")}
+                    >
+                      Abrir Motor STT
+                    </button>
+                  </div>
+                )}
+
+                <Section title="Dictado y atajo">
+                  <Row
+                    icon={
+                      <IconTile color="#007aff">
+                        <Keyboard size={14} />
+                      </IconTile>
+                    }
+                    label="Tecla de dictado"
+                    hint="Funciona desde cualquier aplicación de macOS."
+                    htmlFor="hotkey-select"
+                  >
+                    <select
+                      id="hotkey-select"
+                      className="mac-select"
+                      value={config.hotkey}
+                      onChange={(e) =>
+                        onUpdateConfig({
+                          ...config,
+                          hotkey: e.target.value as AppConfig["hotkey"],
+                        })
+                      }
+                    >
+                      {HOTKEY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label} ({opt.cap})
+                        </option>
+                      ))}
+                    </select>
+                  </Row>
+
+                  <Row
+                    label="Modo de activación"
+                    hint="Mantener pulsado para dictar rápido o alternar inicio y fin."
+                  >
+                    <Segmented<TriggerMode>
+                      value={config.trigger_mode}
+                      label="Modo de activación"
+                      options={[
+                        { value: "hold", label: "Mantener" },
+                        { value: "toggle", label: "Alternar" },
+                      ]}
+                      onChange={(trigger_mode) =>
+                        onUpdateConfig({ ...config, trigger_mode })
+                      }
+                    />
+                  </Row>
+
+                  <Row
+                    icon={
+                      <IconTile color="#5856d6">
+                        <Globe size={14} />
+                      </IconTile>
+                    }
+                    label="Idioma de dictado"
+                    hint="Automático detecta español, inglés o mezcla."
+                  >
+                    <Segmented<LanguageChoice>
+                      value={config.language}
+                      label="Idioma de dictado"
+                      options={[
+                        { value: "auto", label: "Auto" },
+                        { value: "es", label: "Español" },
+                        { value: "en", label: "English" },
+                      ]}
+                      onChange={(language) =>
+                        onUpdateConfig({ ...config, language })
+                      }
+                    />
+                  </Row>
+                </Section>
+
+                <Section
+                  title="Píldora flotante e inserción"
+                  footer="En modo Oculta la píldora no aparece en pantalla hasta que empiezas a dictar y desaparece apenas pega el texto."
+                >
+                  <Row
+                    label="Píldora en reposo"
+                    hint="Elige ocultarla por completo o dejar una barra mínima abajo."
+                  >
+                    <Segmented<HudIdleMode>
+                      value={config.hud_idle_mode}
+                      label="Píldora en reposo"
+                      options={[
+                        { value: "hidden", label: "Oculta" },
+                        { value: "minimal_bar", label: "Barra mínima" },
+                      ]}
+                      onChange={(hud_idle_mode) =>
+                        onUpdateConfig({ ...config, hud_idle_mode })
+                      }
+                    />
+                  </Row>
+
+                  <Row
+                    label="Pegar automáticamente en el cursor"
+                    hint="Inserta con ⌘V y restaura tu portapapeles anterior."
+                    htmlFor="auto-paste-toggle"
+                  >
+                    <Switch
+                      id="auto-paste-toggle"
+                      label="Pegar automáticamente en el cursor"
+                      checked={config.auto_paste}
+                      onChange={(auto_paste) =>
+                        onUpdateConfig({ ...config, auto_paste })
+                      }
+                    />
+                  </Row>
+                </Section>
+
+                <Section title="Apariencia">
+                  <Row
+                    icon={
+                      <IconTile color="#636366">
+                        <SunMoon size={14} />
+                      </IconTile>
+                    }
+                    label="Tema"
+                  >
+                    <Segmented<ThemePreference>
+                      value={theme}
+                      label="Tema de la interfaz"
+                      options={[
+                        { value: "system", label: "Sistema" },
+                        { value: "light", label: "Claro" },
+                        { value: "dark", label: "Oscuro" },
+                      ]}
+                      onChange={onChangeTheme}
+                    />
+                  </Row>
+                </Section>
+
+                <Section
+                  title="Permisos de macOS"
+                  action={
+                    <button
+                      type="button"
+                      className="mac-btn mac-btn--compact"
+                      onClick={onRefreshPermissions}
+                    >
+                      <RefreshCw size={12} /> Comprobar
+                    </button>
+                  }
+                >
+                  <Row
+                    icon={
+                      <IconTile color="#ff3b30">
+                        <Mic size={14} />
+                      </IconTile>
+                    }
+                    label="Micrófono"
+                    hint="Captura audio local únicamente mientras dictas."
+                  >
+                    {permissions.microphone === "authorized" ? (
+                      <span className="mac-status mac-status--ok">
+                        <Check size={14} /> Autorizado
+                      </span>
+                    ) : (
+                      <div className="mac-inline-actions">
+                        <span className="mac-status mac-status--warn">
+                          {permissions.microphone === "denied"
+                            ? "Denegado"
+                            : "Pendiente"}
+                        </span>
+                        <button
+                          type="button"
+                          className="mac-btn"
+                          onClick={() => api.openSystemSettings("microphone")}
+                        >
+                          Abrir Ajustes
+                        </button>
+                      </div>
+                    )}
+                  </Row>
+
+                  <Row
+                    icon={
+                      <IconTile color="#34c759">
+                        <ShieldCheck size={14} />
+                      </IconTile>
+                    }
+                    label="Accesibilidad"
+                    hint="Escucha el atajo global y pega el texto en el cursor."
+                  >
+                    {permissions.accessibility ? (
+                      <span className="mac-status mac-status--ok">
+                        <Check size={14} /> Autorizado
+                      </span>
+                    ) : (
+                      <div className="mac-inline-actions">
+                        <span className="mac-status mac-status--warn">
+                          Pendiente
+                        </span>
+                        <button
+                          type="button"
+                          className="mac-btn"
+                          onClick={() =>
+                            api.openSystemSettings("accessibility")
+                          }
+                        >
+                          Abrir Ajustes
+                        </button>
+                      </div>
+                    )}
+                  </Row>
+
+                  <Row
+                    label="Atajo global"
+                    hint="Estado del listener de teclado en segundo plano."
+                  >
+                    <span
+                      className={`mac-status ${permissions.hotkey_active ? "mac-status--ok" : "mac-status--warn"}`}
+                    >
+                      <span
+                        className={`mac-dot ${permissions.hotkey_active ? "mac-dot--ok" : "mac-dot--warn"}`}
+                        aria-hidden="true"
+                      />
+                      {permissions.hotkey_active ? "Escuchando" : "Inactivo"}
+                    </span>
+                  </Row>
+                </Section>
+              </>
+            )}
+
+            {tab === "stt" && (
+              <>
+                <Section
+                  title="Modelos Whisper (GPU Metal)"
+                  footer="Los modelos se descargan una sola vez en Application Support y corren 100 % en local."
+                >
+                  {models.map((item) => {
+                    const selected =
+                      !config.custom_model_path &&
+                      config.model_id === item.spec.id;
+                    const activeDownload =
+                      isDownloading &&
+                      downloadProgress?.model_id === item.spec.id;
+
+                    return (
+                      <div key={item.spec.id} className="mac-row mac-row--model">
+                        <div className="mac-row__text">
+                          <div className="mac-model__head">
+                            <span className="mac-row__label">
+                              {item.spec.name}
+                            </span>
+                            {item.spec.recommended && (
+                              <span className="mac-pill-tag">Recomendado</span>
+                            )}
+                            <span className="mac-mono tabular">
+                              {item.spec.size_mb} MB
+                            </span>
+                          </div>
+                          <div className="mac-row__hint">
+                            {item.spec.summary}
+                          </div>
+                          {activeDownload && (
+                            <div className="mac-progress-wrap">
+                              <div className="mac-progress">
+                                <div
+                                  className="mac-progress__bar"
+                                  style={{
+                                    width: `${Math.round(downloadProgress.percent)}%`,
+                                  }}
+                                />
+                              </div>
+                              <span className="mac-mono tabular">
+                                {Math.round(downloadProgress.percent)} %
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mac-row__trailing">
+                          {item.installed ? (
+                            selected ? (
+                              <span className="mac-status mac-status--ok">
+                                <Check size={14} /> Activo
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="mac-btn"
+                                onClick={() =>
+                                  onUpdateConfig({
+                                    ...config,
+                                    model_id: item.spec.id,
+                                    custom_model_path: null,
+                                  })
+                                }
+                              >
+                                Usar
+                              </button>
+                            )
+                          ) : activeDownload ? (
+                            <button
+                              type="button"
+                              className="mac-btn"
+                              onClick={onCancelDownload}
+                            >
+                              <X size={13} /> Cancelar
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="mac-btn"
+                              disabled={isDownloading}
+                              onClick={() => onDownloadModel(item.spec.id)}
+                            >
+                              <Download size={13} /> Descargar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </Section>
+
+                <Section title="Archivo GGML personalizado">
+                  <Row
+                    label="Modelo externo (.bin)"
+                    hint={
+                      <span className="mac-mono mac-mono--wrap">
+                        {config.custom_model_path ?? "Ninguno seleccionado"}
+                      </span>
+                    }
+                  >
+                    <div className="mac-inline-actions">
+                      {config.custom_model_path && (
+                        <button
+                          type="button"
+                          className="mac-btn mac-btn--destructive"
+                          onClick={() =>
+                            onUpdateConfig({
+                              ...config,
+                              custom_model_path: null,
+                            })
+                          }
+                        >
+                          Quitar
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="mac-btn"
+                        onClick={handlePickCustomModel}
+                      >
+                        <FolderOpen size={13} /> Elegir…
+                      </button>
+                    </div>
+                  </Row>
+                </Section>
+              </>
+            )}
+
+            {tab === "cleanup" && (
+              <>
+                <Section
+                  title="Limpieza automática"
+                  footer="Con Ollama activo usa el modelo local elegido; si no está corriendo aplica limpieza determinista ES/EN al instante."
+                >
+                  <Row
+                    label="Activar limpieza"
+                    hint="Quita muletillas y corrige puntuación y espacios tras puntos."
+                    htmlFor="cleanup-enabled"
+                  >
+                    <Switch
+                      id="cleanup-enabled"
+                      label="Activar limpieza automática"
+                      checked={config.cleanup_enabled}
+                      onChange={(cleanup_enabled) =>
+                        onUpdateConfig({ ...config, cleanup_enabled })
+                      }
+                    />
+                  </Row>
+
+                  <Row
+                    label="Intensidad"
+                    hint="Suave quita muletillas; Media aplica autocorrecciones."
+                  >
+                    <Segmented<CleanupIntensity>
+                      value={config.cleanup_intensity}
+                      label="Intensidad de limpieza"
+                      disabled={!config.cleanup_enabled}
+                      options={[
+                        { value: "none", label: "Ninguna" },
+                        { value: "light", label: "Suave" },
+                        { value: "medium", label: "Media" },
+                      ]}
+                      onChange={(cleanup_intensity) =>
+                        onUpdateConfig({ ...config, cleanup_intensity })
+                      }
+                    />
+                  </Row>
+                </Section>
+
+                <Section
+                  title="Ollama local (opcional)"
+                  action={
+                    <button
+                      type="button"
+                      className="mac-btn mac-btn--compact"
+                      onClick={onRefreshOllama}
+                    >
+                      <RefreshCw size={12} /> Detectar
+                    </button>
+                  }
+                >
+                  {ollama.available ? (
+                    <>
+                      <Row
+                        label="Estado"
+                        hint={`${ollama.url} · ${ollama.models.length} ${ollama.models.length === 1 ? "modelo" : "modelos"}`}
+                      >
+                        <span className="mac-status mac-status--ok">
+                          <Check size={14} /> Conectado
+                        </span>
+                      </Row>
+                      {ollama.models.length > 0 && (
+                        <Row label="Modelo de limpieza" htmlFor="ollama-model">
+                          <select
+                            id="ollama-model"
+                            className="mac-select"
+                            value={
+                              ollama.models.includes(config.ollama_model)
+                                ? config.ollama_model
+                                : (ollama.recommended_model ?? ollama.models[0])
+                            }
+                            onChange={(e) =>
+                              onUpdateConfig({
+                                ...config,
+                                ollama_model: e.target.value,
+                              })
+                            }
+                          >
+                            {ollama.models.map((m) => (
+                              <option key={m} value={m}>
+                                {m}
+                              </option>
+                            ))}
+                          </select>
+                        </Row>
+                      )}
+                    </>
+                  ) : (
+                    <div className="mac-row mac-row--stack">
+                      <div className="mac-row__label">
+                        Ollama no está corriendo en {config.ollama_url}
+                      </div>
+                      <div className="mac-row__hint">
+                        dicta sigue funcionando sin latencia usando limpieza
+                        determinista ES/EN. Si quieres limpieza con LLM local,
+                        inicia Ollama y ejecuta{" "}
+                        <code className="mac-code">
+                          ollama pull qwen2.5:3b
+                        </code>
+                        .
+                      </div>
+                    </div>
+                  )}
+                </Section>
+
+                <Section
+                  title="Probar limpieza"
+                  action={
+                    <button
+                      type="button"
+                      className="mac-btn mac-btn--primary mac-btn--compact"
+                      disabled={testingCleanup || !sampleText.trim()}
+                      onClick={handleRunCleanupTest}
+                    >
+                      {testingCleanup ? "Procesando…" : "Ejecutar prueba"}
+                    </button>
+                  }
+                >
+                  <div className="mac-row mac-row--stack">
+                    <textarea
+                      className="mac-textarea"
+                      rows={3}
+                      value={sampleText}
+                      onChange={(e) => setSampleText(e.target.value)}
+                      aria-label="Texto de prueba para limpieza"
+                    />
+                    {sampleResult && (
+                      <div className="mac-preview-box">
+                        <div className="mac-preview-box__meta">
+                          <span>{SOURCE_LABELS[sampleResult.source]}</span>
+                          <span className="mac-mono tabular">
+                            {sampleResult.elapsed_ms} ms
+                          </span>
+                        </div>
+                        <p className="mac-preview-box__text">
+                          {sampleResult.text}
+                        </p>
+                        {sampleResult.note && (
+                          <p className="mac-row__hint">{sampleResult.note}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </Section>
+              </>
+            )}
+
+            {tab === "history" && (
+              <>
+                {history.length === 0 ? (
+                  <div className="mac-empty">
+                    <Mic
+                      size={40}
+                      strokeWidth={1.35}
+                      className="mac-empty__icon"
+                      aria-hidden="true"
+                    />
+                    <h1 className="mac-empty__title">
+                      Todavía no hay dictados
+                    </h1>
+                    <p className="mac-empty__text">
+                      Mantén pulsado{" "}
+                      <kbd className="mac-kbd mac-kbd--sm">
+                        {hotkeyOption.cap}
+                      </kbd>{" "}
+                      en cualquier aplicación o usa el botón de la barra
+                      lateral.
+                    </p>
+                  </div>
+                ) : (
+                  <Section
+                    title={`Sesión actual (${history.length})`}
+                    action={
+                      <button
+                        type="button"
+                        className="mac-btn mac-btn--destructive mac-btn--compact"
+                        onClick={onClearHistory}
+                      >
+                        <Trash2 size={12} /> Limpiar
+                      </button>
+                    }
+                  >
+                    {history.map((item) => (
+                      <article key={item.id} className="mac-row mac-row--stack">
+                        <div className="mac-history__meta">
+                          <div className="mac-history__info">
+                            <span className="mac-pill-tag">
+                              {SOURCE_LABELS[item.cleanup_source]}
+                            </span>
+                            <span className="mac-mono tabular">
+                              STT {item.metrics.stt_ms} ms · Limpieza{" "}
+                              {item.metrics.cleanup_ms} ms
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="mac-btn mac-btn--compact"
+                            onClick={() =>
+                              handleCopy(item.id, item.final_text)
+                            }
+                          >
+                            {copiedId === item.id ? (
+                              <>
+                                <Check size={12} /> Copiado
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={12} /> Copiar
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <p className="mac-history__final">{item.final_text}</p>
+                        {item.raw_text !== item.final_text && (
+                          <p className="mac-history__raw">
+                            Original: {item.raw_text}
+                          </p>
+                        )}
+                      </article>
+                    ))}
+                  </Section>
+                )}
+              </>
+            )}
+          </div>
+        </div>
       </main>
     </div>
   );

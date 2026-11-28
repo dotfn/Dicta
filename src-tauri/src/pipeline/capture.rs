@@ -35,6 +35,12 @@ enum CaptureCommand {
     Cancel,
 }
 
+impl Default for AudioCapturer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AudioCapturer {
     pub fn new() -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<CaptureCommand>();
