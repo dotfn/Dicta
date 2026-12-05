@@ -1,25 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, CheckCircle2, Mail } from "lucide-react";
-import { HudCapsule } from "@/components/HudCapsule";
-import {
-  COPY,
-  detectLocale,
-  type HudDemoPhase,
-  type Locale,
-} from "@/lib/i18n";
+import { ArrowUpRight, CheckCircle2, Mail, Moon, Sun } from "lucide-react";
+import { LiveDictaWorkspace } from "@/components/LiveDictaWorkspace";
+import { SpatialStage } from "@/components/SpatialStage";
+import { COPY, detectLocale, type Locale } from "@/lib/i18n";
 
 const LOCALE_STORAGE_KEY = "dicta-landing-locale";
 const WAITLIST_STORAGE_KEY = "dicta-landing-waitlist";
-
-const HUD_PHASES: HudDemoPhase[] = [
-  "minimal_bar",
-  "recording",
-  "transcribing",
-  "cleaning",
-  "done",
-];
 
 function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
@@ -27,7 +15,8 @@ function isValidEmail(value: string): boolean {
 
 export function LandingPage() {
   const [locale, setLocale] = useState<Locale>("es");
-  const [hudPhase, setHudPhase] = useState<HudDemoPhase>("recording");
+  const [appView, setAppView] = useState<"general" | "models">("general");
+  const [appTheme, setAppTheme] = useState<"light" | "dark">("light");
   const [email, setEmail] = useState("");
   const [formState, setFormState] = useState<"idle" | "error" | "saved">("idle");
   const emailInputRef = useRef<HTMLInputElement>(null);
@@ -101,7 +90,14 @@ export function LandingPage() {
     setFormState("saved");
   };
 
-  const activePhaseCopy = t.flow.phases[hudPhase];
+  const showcaseImage =
+    appView === "general"
+      ? appTheme === "dark"
+        ? `/media/app-general-${locale}-dark.png`
+        : `/media/app-general-${locale}.png`
+      : appTheme === "dark"
+        ? `/media/app-models-${locale}-dark.png`
+        : `/media/app-models-${locale}.png`;
 
   return (
     <div id="top" className="l-page">
@@ -160,7 +156,7 @@ export function LandingPage() {
       </header>
 
       <main id="main">
-        {/* 1. First viewport: brand, headline, supporting line, CTA group, real product visual */}
+        {/* 1. First viewport: brand, headline, CTA + live 3D interactive dicta workspace */}
         <section className="l-hero" aria-labelledby="hero-heading">
           <div className="l-container l-hero__grid">
             <div className="l-hero__copy">
@@ -168,8 +164,8 @@ export function LandingPage() {
                 <img
                   src="/media/app-icon.png"
                   alt=""
-                  width={44}
-                  height={44}
+                  width={48}
+                  height={48}
                   className="l-hero__app-icon"
                 />
                 <div className="l-hero__brand-text">
@@ -193,7 +189,7 @@ export function LandingPage() {
                   >
                     {t.hero.primaryCta}
                   </a>
-                  <a href="#flow" className="l-btn l-btn--secondary">
+                  <a href="#app" className="l-btn l-btn--secondary">
                     {t.hero.secondaryCta}
                   </a>
                 </div>
@@ -201,82 +197,100 @@ export function LandingPage() {
               </div>
             </div>
 
-            <div className="l-hero__visual">
-              <div className="l-window-frame">
+            <div className="l-hero__interactive">
+              <LiveDictaWorkspace locale={locale} />
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Real macOS native app showcase with 3D perspective & Light/Dark + General/Models switch */}
+        <section id="app" className="l-section l-section--tinted" aria-labelledby="app-heading">
+          <div className="l-container">
+            <div className="l-showcase-head">
+              <div className="l-section__head l-section__head--flush">
+                <h2 id="app-heading" className="l-section__title">
+                  {t.showcase.heading}
+                </h2>
+                <p className="l-section__intro">{t.showcase.intro}</p>
+              </div>
+
+              <div className="l-showcase-controls">
+                <div
+                  className="l-segmented"
+                  role="group"
+                  aria-label={t.showcase.viewAria}
+                >
+                  <button
+                    type="button"
+                    className="l-segmented__btn"
+                    aria-pressed={appView === "general"}
+                    onClick={() => setAppView("general")}
+                  >
+                    {t.showcase.generalTab}
+                  </button>
+                  <button
+                    type="button"
+                    className="l-segmented__btn"
+                    aria-pressed={appView === "models"}
+                    onClick={() => setAppView("models")}
+                  >
+                    {t.showcase.modelsTab}
+                  </button>
+                </div>
+
+                <div
+                  className="l-segmented"
+                  role="group"
+                  aria-label={t.showcase.themeAria}
+                >
+                  <button
+                    type="button"
+                    className="l-segmented__btn"
+                    aria-pressed={appTheme === "light"}
+                    onClick={() => setAppTheme("light")}
+                  >
+                    <Sun size={15} strokeWidth={2} aria-hidden="true" />
+                    <span>{t.showcase.lightTheme}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="l-segmented__btn"
+                    aria-pressed={appTheme === "dark"}
+                    onClick={() => setAppTheme("dark")}
+                  >
+                    <Moon size={15} strokeWidth={2} aria-hidden="true" />
+                    <span>{t.showcase.darkTheme}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <SpatialStage
+              className="l-showcase-stage"
+              maxTilt={3.5}
+              scrollTilt
+            >
+              <div className={`l-showcase-frame ${appTheme === "dark" ? "is-dark" : ""}`}>
+                <div className="l-spatial__glare" aria-hidden="true" />
                 <img
-                  src={
-                    locale === "es"
-                      ? "/media/app-general-es.png"
-                      : "/media/app-general-en.png"
+                  src={showcaseImage}
+                  alt={
+                    appView === "general"
+                      ? t.showcase.altGeneral
+                      : t.showcase.altModels
                   }
-                  alt={t.hero.windowAlt}
                   width={1680}
                   height={1048}
                   className="l-window-frame__img"
                 />
               </div>
+            </SpatialStage>
 
-              <div className="l-hero__hud-tray">
-                <HudCapsule
-                  phase="recording"
-                  label={t.flow.phases.recording.hudLabel}
-                />
-                <p className="l-hero__hud-caption">{t.hero.hudCaption}</p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 2. How it works: real interactive HUD states + before/after transcript */}
-        <section id="flow" className="l-section" aria-labelledby="flow-heading">
-          <div className="l-container">
-            <div className="l-section__head">
-              <h2 id="flow-heading" className="l-section__title">
-                {t.flow.heading}
-              </h2>
-              <p className="l-section__intro">{t.flow.intro}</p>
-            </div>
-
-            <div className="l-flow-panel">
-              <div
-                className="l-phase-tabs"
-                role="tablist"
-                aria-label={t.flow.phaseGroupAria}
-              >
-                {HUD_PHASES.map((phase) => (
-                  <button
-                    key={phase}
-                    type="button"
-                    role="tab"
-                    aria-selected={hudPhase === phase}
-                    className="l-phase-tabs__btn"
-                    onClick={() => setHudPhase(phase)}
-                  >
-                    {t.flow.phases[phase].tab}
-                  </button>
-                ))}
-              </div>
-
-              <div className="l-flow-stage">
-                <HudCapsule phase={hudPhase} label={activePhaseCopy.hudLabel} />
-                <p className="l-flow-stage__summary">{activePhaseCopy.summary}</p>
-              </div>
-
-              <div className="l-diff">
-                <div className="l-diff__col">
-                  <div className="l-diff__label">{t.flow.sampleBeforeLabel}</div>
-                  <p className="l-diff__text l-diff__text--raw">
-                    {t.flow.sampleBefore}
-                  </p>
-                </div>
-                <div className="l-diff__col l-diff__col--clean">
-                  <div className="l-diff__label">{t.flow.sampleAfterLabel}</div>
-                  <p className="l-diff__text">{t.flow.sampleAfter}</p>
-                </div>
-              </div>
-
-              <p className="l-flow-panel__note">{t.flow.sampleNote}</p>
-            </div>
+            <p className="l-showcase-caption">
+              {appView === "general"
+                ? t.showcase.captionGeneral
+                : t.showcase.captionModels}
+            </p>
           </div>
         </section>
 
@@ -306,7 +320,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 4. Local models catalog + real Models view capture */}
+        {/* 4. Local models catalog + honest web vs native engine note */}
         <section id="models" className="l-section" aria-labelledby="models-heading">
           <div className="l-container">
             <div className="l-section__head">
@@ -316,43 +330,29 @@ export function LandingPage() {
               <p className="l-section__intro">{t.models.intro}</p>
             </div>
 
-            <div className="l-models-grid">
-              <div className="l-models-list">
-                <div className="l-group" role="region" aria-label={t.models.tableAria}>
-                  {t.models.rows.map((model) => (
-                    <div key={model.name} className="l-model-row">
-                      <div className="l-model-row__main">
-                        <div className="l-model-row__head">
-                          <span className="l-model-row__name">{model.name}</span>
-                          {model.recommended && (
-                            <span className="l-rec-label">
-                              {t.models.recommended}
-                            </span>
-                          )}
-                        </div>
-                        <p className="l-model-row__note">{model.note}</p>
+            <div className="l-models-layout">
+              <div className="l-group" role="region" aria-label={t.models.tableAria}>
+                {t.models.rows.map((model) => (
+                  <div key={model.name} className="l-model-row">
+                    <div className="l-model-row__main">
+                      <div className="l-model-row__head">
+                        <span className="l-model-row__name">{model.name}</span>
+                        {model.recommended && (
+                          <span className="l-rec-label">
+                            {t.models.recommended}
+                          </span>
+                        )}
                       </div>
-                      <span className="l-model-row__size">{model.size}</span>
+                      <p className="l-model-row__note">{model.note}</p>
                     </div>
-                  ))}
-                </div>
-                <p className="l-models-footnote">{t.models.footnote}</p>
+                    <span className="l-model-row__size">{model.size}</span>
+                  </div>
+                ))}
               </div>
 
-              <div className="l-models-visual">
-                <div className="l-window-frame">
-                  <img
-                    src={
-                      locale === "es"
-                        ? "/media/app-models-es.png"
-                        : "/media/app-models-en.png"
-                    }
-                    alt={t.models.screenshotAlt}
-                    width={1680}
-                    height={900}
-                    className="l-window-frame__img"
-                  />
-                </div>
+              <div className="l-models-notes">
+                <p className="l-models-engine-note">{t.models.webEngineNote}</p>
+                <p className="l-models-footnote">{t.models.footnote}</p>
               </div>
             </div>
           </div>
@@ -426,7 +426,7 @@ export function LandingPage() {
               <div className="l-access-panel__meta">
                 <p className="l-access-panel__req">{t.access.requirements}</p>
                 <p className="l-access-panel__mailto">
-                  <span>{t.access.mailtoLead}</span>{" "}
+                  <span>{t.access.mailtoLead}</span>
                   <a href={t.access.mailtoHref} className="l-inline-link">
                     <Mail size={15} strokeWidth={2} aria-hidden="true" />
                     <span>{t.access.mailtoLabel}</span>

@@ -1,11 +1,6 @@
-export type Locale = "es" | "en";
+import type { CleanupLevel } from "@/lib/cleanup";
 
-export type HudDemoPhase =
-  | "minimal_bar"
-  | "recording"
-  | "transcribing"
-  | "cleaning"
-  | "done";
+export type Locale = "es" | "en";
 
 export interface ModelRow {
   name: string;
@@ -18,6 +13,12 @@ export interface LocalSpecRow {
   title: string;
   body: string;
   meta: string;
+}
+
+export interface QuickUtterance {
+  id: string;
+  label: string;
+  raw: string;
 }
 
 export interface LandingCopy {
@@ -38,26 +39,59 @@ export interface LandingCopy {
     primaryCta: string;
     secondaryCta: string;
     statusNote: string;
-    windowAlt: string;
-    hudCaption: string;
   };
-  flow: {
+  workspace: {
+    regionAria: string;
+    docTitle: string;
+    docPlaceholder: string;
+    docAria: string;
+    initialNote: string;
+    ready: string;
+    listening: string;
+    transcribing: string;
+    cleaning: string;
+    loadingModel: (pct: number) => string;
+    pastedMs: (ms: number) => string;
+    micDenied: string;
+    noSpeech: string;
+    modelError: string;
+    modeAria: string;
+    holdMode: string;
+    toggleMode: string;
+    cleanupAria: string;
+    cleanupLabels: Record<CleanupLevel, string>;
+    idleHudAria: string;
+    idleHidden: string;
+    idleMinimal: string;
+    keyActionHold: string;
+    keyActionHolding: string;
+    keyActionToggleStart: string;
+    keyActionToggleStop: string;
+    keyboardHint: string;
+    quickLabel: string;
+    utterances: QuickUtterance[];
+    copy: string;
+    copied: string;
+    clear: string;
+    rawPrefix: string;
+    engineNoteIdle: string;
+    engineNoteReady: (device: "webgpu" | "wasm") => string;
+    preloadBtn: string;
+    preloadingBtn: (pct: number) => string;
+  };
+  showcase: {
     heading: string;
     intro: string;
-    phaseGroupAria: string;
-    phases: Record<
-      HudDemoPhase,
-      {
-        tab: string;
-        hudLabel: string;
-        summary: string;
-      }
-    >;
-    sampleBeforeLabel: string;
-    sampleAfterLabel: string;
-    sampleBefore: string;
-    sampleAfter: string;
-    sampleNote: string;
+    viewAria: string;
+    themeAria: string;
+    generalTab: string;
+    modelsTab: string;
+    lightTheme: string;
+    darkTheme: string;
+    captionGeneral: string;
+    captionModels: string;
+    altGeneral: string;
+    altModels: string;
   };
   local: {
     heading: string;
@@ -69,10 +103,8 @@ export interface LandingCopy {
     intro: string;
     recommended: string;
     tableAria: string;
-    colModel: string;
-    colSize: string;
     rows: ModelRow[];
-    screenshotAlt: string;
+    webEngineNote: string;
     footnote: string;
   };
   access: {
@@ -113,57 +145,83 @@ export const COPY: Record<Locale, LandingCopy> = {
       headline: "Dictá en cualquier app. Todo en tu Mac.",
       lead: "Mantené fn, hablá en español o inglés y soltá. Whisper nativo en Metal y limpieza local con modelos GGUF dentro de la app, sin cuentas ni nube.",
       primaryCta: "Avisame cuando salga",
-      secondaryCta: "Probar el HUD",
+      secondaryCta: "Ver la app nativa",
       statusNote: "Próximamente · sin DMG público todavía",
-      windowAlt:
-        "Ventana de General de dicta en macOS mostrando el atajo Fn / Globe, activación por mantener, idioma automático y control del indicador flotante",
-      hudCaption: "Oculta en reposo; solo aparece mientras dictás.",
     },
-    flow: {
-      heading: "Un atajo, sin salir de donde escribís",
-      intro:
-        "El indicador queda oculto por defecto (o reducido a una barra mínima en el borde inferior). Al apretar fn se activa, transcribe en tu GPU y pega el texto en el cursor.",
-      phaseGroupAria: "Estados del indicador flotante HUD",
-      phases: {
-        minimal_bar: {
-          tab: "Barra mínima",
-          hudLabel: "dicta listo (fn)",
-          summary:
-            "En reposo podés dejar el HUD oculto o como una línea discreta de 44×6 px en el borde inferior.",
-        },
-        recording: {
-          tab: "Escuchando",
-          hudLabel: "Escuchando",
-          summary:
-            "Mientras mantenés fn / Globe, CoreAudio captura tu voz a 16 kHz con medidor acústico real en vivo.",
-        },
-        transcribing: {
-          tab: "Transcribiendo",
-          hudLabel: "Transcribiendo",
-          summary:
-            "Al soltar la tecla, whisper.cpp en Metal transcribe en español, inglés o mezcla de ambos en ~200 ms.",
-        },
-        cleaning: {
-          tab: "Limpiando",
-          hudLabel: "Limpiando",
-          summary:
-            "Un modelo GGUF local opcional saca muletillas y aplica autocorrecciones con guardia anti-deriva.",
-        },
-        done: {
-          tab: "Pegado",
-          hudLabel: "Pegado · 280 ms",
-          summary:
-            "Envía ⌘V en la app activa y vuelve a dejar tu portapapeles exactamente como estaba antes.",
-        },
+    workspace: {
+      regionAria: "Espacio interactivo de dictado con dicta",
+      docTitle: "Notas — dicta",
+      docPlaceholder: "Hacé clic acá, mantené fn y dictá con tu micrófono…",
+      docAria: "Nota editable donde se inserta el dictado",
+      initialNote: "Revisar el build firmado de macOS antes del viernes.",
+      ready: "Listo · fn",
+      listening: "Escuchando",
+      transcribing: "Transcribiendo",
+      cleaning: "Limpiando",
+      loadingModel: (pct) => `Cargando Whisper · ${pct}%`,
+      pastedMs: (ms) => `Pegado · ${ms} ms`,
+      micDenied: "Falta permiso de Micrófono",
+      noSpeech: "No se detectó voz",
+      modelError: "No se pudo cargar Whisper",
+      modeAria: "Modo de activación",
+      holdMode: "Mantener",
+      toggleMode: "Alternar",
+      cleanupAria: "Nivel de limpieza",
+      cleanupLabels: {
+        off: "Sin limpieza",
+        light: "Suave",
+        medium: "Media",
       },
-      sampleBeforeLabel: "Dictado crudo",
-      sampleAfterLabel: "Pegado en el cursor",
-      sampleBefore:
-        "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina. Además revisá dotfn.dev",
-      sampleAfter:
-        "Nos vemos mañana a las tres en la oficina. Además revisá dotfn.dev.",
-      sampleNote:
-        "Si la limpieza detecta desvío o está apagada, dicta pega la transcripción directa sin inventar contenido.",
+      idleHudAria: "Indicador en reposo",
+      idleHidden: "Oculta",
+      idleMinimal: "Barra mínima",
+      keyActionHold: "Mantené para dictar",
+      keyActionHolding: "Soltá para pegar",
+      keyActionToggleStart: "Pulsá para dictar",
+      keyActionToggleStop: "Pulsá para pegar",
+      keyboardHint: "También podés mantener ⌥ Option en tu teclado",
+      quickLabel: "O probá una frase:",
+      utterances: [
+        {
+          id: "reunion",
+          label: "Reunión 15 hs",
+          raw: "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina.Además revisá dotfn.dev",
+        },
+        {
+          id: "spanglish",
+          label: "Build en Metal",
+          raw: "mmm, dejemos el shader de Metal cacheado y subamos el release el lunes, digo el martes a la mañana",
+        },
+      ],
+      copy: "Copiar",
+      copied: "Copiado",
+      clear: "Vaciar",
+      rawPrefix: "Crudo:",
+      engineNoteIdle:
+        "Voz a texto real en tu navegador con runonweb (Whisper Tiny · WebGPU/WASM).",
+      engineNoteReady: (device) =>
+        `Whisper Tiny cargado en local (${device === "webgpu" ? "WebGPU" : "WASM"}) vía runonweb.`,
+      preloadBtn: "Cargar Whisper ahora",
+      preloadingBtn: (pct) => `Cargando ${pct}%`,
+    },
+    showcase: {
+      heading: "Nativa de macOS, sin ruido alrededor",
+      intro:
+        "Barra lateral full-bleed con vibrancia de macOS Tahoe, controles cápsula y temas claro y oscuro sincronizados con el sistema.",
+      viewAria: "Vista de la aplicación dicta",
+      themeAria: "Apariencia de la ventana",
+      generalTab: "General",
+      modelsTab: "Modelos",
+      lightTheme: "Claro",
+      darkTheme: "Oscuro",
+      captionGeneral:
+        "Atajo global fn / Globe, activación por mantener o alternar, idioma automático y control del HUD en reposo.",
+      captionModels:
+        "Descarga de modelos Whisper con progreso en vivo, selección activa, borrado con confirmación y soporte para archivos .bin propios.",
+      altGeneral:
+        "Ventana real de General en dicta para macOS mostrando atajo Fn / Globe, idioma de dictado e indicador flotante",
+      altModels:
+        "Ventana real de Modelos en dicta para macOS mostrando Whisper Base, Whisper Small recomendado y Whisper Large v3 Turbo",
     },
     local: {
       heading: "Todo corre en tu Mac",
@@ -172,7 +230,7 @@ export const COPY: Record<Locale, LandingCopy> = {
       rows: [
         {
           title: "Whisper nativo en Metal",
-          body: "whisper.cpp compilado con aceleración GPU Metal y el contexto cargado en memoria para responder rápido en español e inglés.",
+          body: "whisper.cpp compilado con aceleración GPU Metal y contexto cargado en memoria para responder en ~200 ms en español e inglés.",
           meta: "whisper.cpp · Metal",
         },
         {
@@ -198,8 +256,6 @@ export const COPY: Record<Locale, LandingCopy> = {
         "Bajás el modelo una sola vez desde la app según cuánta RAM y precisión querés. También podés cargar tu propio archivo GGML.",
       recommended: "Recomendado",
       tableAria: "Catálogo de modelos locales en dicta",
-      colModel: "Modelo",
-      colSize: "Peso",
       rows: [
         {
           name: "Whisper Base",
@@ -228,8 +284,8 @@ export const COPY: Record<Locale, LandingCopy> = {
           note: "Elegí cualquier modelo local compatible desde el disco.",
         },
       ],
-      screenshotAlt:
-        "Vista de Modelos de dicta en macOS con Whisper Base, Whisper Small recomendado y activo, Whisper Large v3 Turbo y selector de archivo GGML",
+      webEngineNote:
+        "En esta página corre Whisper Tiny en tu navegador con runonweb (WebGPU/WASM). En macOS, dicta corre whisper.cpp nativo en GPU Metal con modelos más precisos y menor latencia.",
       footnote:
         "Los modelos se guardan en Application Support y corren 100 % offline en Apple Silicon.",
     },
@@ -270,57 +326,83 @@ export const COPY: Record<Locale, LandingCopy> = {
       headline: "Dictate in any app. Everything stays on your Mac.",
       lead: "Hold fn, speak in Spanish or English, and release. Native Metal Whisper and in-app GGUF cleanup models, completely offline with no account.",
       primaryCta: "Notify me for Mac",
-      secondaryCta: "Try the HUD",
+      secondaryCta: "Inspect native app",
       statusNote: "Coming soon · no public DMG yet",
-      windowAlt:
-        "dicta General settings window on macOS showing Fn / Globe shortcut, hold activation, automatic language detection, and floating indicator controls",
-      hudCaption: "Hidden when idle; appears only while you dictate.",
     },
-    flow: {
-      heading: "One key, right where you type",
-      intro:
-        "The floating indicator stays hidden by default (or shrinks to a minimal bar at the bottom edge). Hold fn to record, transcribe on your GPU, and paste at the cursor.",
-      phaseGroupAria: "Floating HUD indicator states",
-      phases: {
-        minimal_bar: {
-          tab: "Minimal bar",
-          hudLabel: "dicta ready (fn)",
-          summary:
-            "Keep the HUD hidden while idle, or show a quiet 44×6 px bar along the bottom edge.",
-        },
-        recording: {
-          tab: "Listening",
-          hudLabel: "Listening",
-          summary:
-            "While holding fn / Globe, CoreAudio captures 16 kHz audio locally with a live acoustic waveform.",
-        },
-        transcribing: {
-          tab: "Transcribing",
-          hudLabel: "Transcribing",
-          summary:
-            "Release the key and native Metal whisper.cpp transcribes Spanish, English, or mixed speech in ~200 ms.",
-        },
-        cleaning: {
-          tab: "Cleaning",
-          hudLabel: "Cleaning",
-          summary:
-            "An optional in-app GGUF model trims fillers and applies self-corrections behind a drift guard.",
-        },
-        done: {
-          tab: "Pasted",
-          hudLabel: "Pasted · 280 ms",
-          summary:
-            "Pastes into the active app with ⌘V and restores your previous clipboard right after.",
-        },
+    workspace: {
+      regionAria: "Interactive dicta dictation workspace",
+      docTitle: "Notes — dicta",
+      docPlaceholder: "Click here, hold fn, and dictate with your microphone…",
+      docAria: "Editable note where dictated text is inserted",
+      initialNote: "Verify the signed macOS build before Friday.",
+      ready: "Ready · fn",
+      listening: "Listening",
+      transcribing: "Transcribing",
+      cleaning: "Cleaning",
+      loadingModel: (pct) => `Loading Whisper · ${pct}%`,
+      pastedMs: (ms) => `Pasted · ${ms} ms`,
+      micDenied: "Microphone permission required",
+      noSpeech: "No speech detected",
+      modelError: "Could not load Whisper",
+      modeAria: "Activation mode",
+      holdMode: "Hold",
+      toggleMode: "Toggle",
+      cleanupAria: "Cleanup level",
+      cleanupLabels: {
+        off: "Off",
+        light: "Light",
+        medium: "Medium",
       },
-      sampleBeforeLabel: "Raw dictation",
-      sampleAfterLabel: "Pasted at cursor",
-      sampleBefore:
-        "um, uh... let's meet tomorrow at two, actually at three at the office. Also check dotfn.dev",
-      sampleAfter:
-        "Let's meet tomorrow at three at the office. Also check dotfn.dev.",
-      sampleNote:
-        "If cleanup detects drift or is turned off, dicta pastes the raw transcript without inventing words.",
+      idleHudAria: "Indicator when idle",
+      idleHidden: "Hidden",
+      idleMinimal: "Minimal bar",
+      keyActionHold: "Hold to dictate",
+      keyActionHolding: "Release to paste",
+      keyActionToggleStart: "Click to dictate",
+      keyActionToggleStop: "Click to paste",
+      keyboardHint: "Or hold ⌥ Option on your keyboard",
+      quickLabel: "Or try a spoken phrase:",
+      utterances: [
+        {
+          id: "sync",
+          label: "3 PM sync",
+          raw: "um, uh... let's meet tomorrow at two, actually at three at the office.Also check dotfn.dev",
+        },
+        {
+          id: "metal",
+          label: "Metal build",
+          raw: "uh let's keep the Metal shader cached and ship the build on Friday, no wait make it Monday morning",
+        },
+      ],
+      copy: "Copy",
+      copied: "Copied",
+      clear: "Clear",
+      rawPrefix: "Raw:",
+      engineNoteIdle:
+        "Live browser speech-to-text powered by runonweb (Whisper Tiny · WebGPU/WASM).",
+      engineNoteReady: (device) =>
+        `Whisper Tiny loaded locally (${device === "webgpu" ? "WebGPU" : "WASM"}) via runonweb.`,
+      preloadBtn: "Load Whisper now",
+      preloadingBtn: (pct) => `Loading ${pct}%`,
+    },
+    showcase: {
+      heading: "Native to macOS, nothing extra",
+      intro:
+        "Full-bleed macOS Tahoe sidebar vibrancy, capsule controls, and light and dark themes synced to your Mac.",
+      viewAria: "dicta desktop view",
+      themeAria: "Window appearance",
+      generalTab: "General",
+      modelsTab: "Models",
+      lightTheme: "Light",
+      darkTheme: "Dark",
+      captionGeneral:
+        "Global fn / Globe shortcut, hold or toggle activation, auto language detection, and idle HUD mode.",
+      captionModels:
+        "In-app Whisper downloads with live progress, active selection, deletion confirmation, and custom .bin files.",
+      altGeneral:
+        "Real dicta General window on macOS showing Fn / Globe shortcut, dictation language, and floating indicator controls",
+      altModels:
+        "Real dicta Models window on macOS showing Whisper Base, recommended Whisper Small, and Whisper Large v3 Turbo",
     },
     local: {
       heading: "Runs entirely on your Mac",
@@ -329,7 +411,7 @@ export const COPY: Record<Locale, LandingCopy> = {
       rows: [
         {
           title: "Native Metal Whisper",
-          body: "whisper.cpp compiled with Metal GPU acceleration and cached context in memory for fast Spanish and English recognition.",
+          body: "whisper.cpp compiled with Metal GPU acceleration and cached context in memory for ~200 ms response in Spanish and English.",
           meta: "whisper.cpp · Metal",
         },
         {
@@ -355,8 +437,6 @@ export const COPY: Record<Locale, LandingCopy> = {
         "Download once from inside dicta depending on your RAM and accuracy needs, or point it at your own GGML file.",
       recommended: "Recommended",
       tableAria: "Local model catalog in dicta",
-      colModel: "Model",
-      colSize: "Size",
       rows: [
         {
           name: "Whisper Base",
@@ -385,8 +465,8 @@ export const COPY: Record<Locale, LandingCopy> = {
           note: "Bring any compatible local Whisper model from disk.",
         },
       ],
-      screenshotAlt:
-        "dicta Models screen on macOS showing Whisper Base, recommended active Whisper Small, Whisper Large v3 Turbo, and custom GGML file selector",
+      webEngineNote:
+        "This page runs Whisper Tiny right in your browser with runonweb (WebGPU/WASM). On macOS, dicta runs native Metal whisper.cpp with larger models and lower latency.",
       footnote:
         "Models live in Application Support and run 100% offline on Apple Silicon.",
     },
