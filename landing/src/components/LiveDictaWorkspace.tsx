@@ -1,12 +1,27 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Globe, Mic, RotateCcw, Sparkles } from "lucide-react";
+import { Check, Copy, Globe, History, Mic, RotateCcw, Sparkles } from "lucide-react";
 import { HudCapsule, type HudLivePhase } from "@/components/HudCapsule";
 import { SpatialStage } from "@/components/SpatialStage";
-import { cleanTranscript, type CleanupLevel } from "@/lib/cleanup";
+import {
+  runCleanupPipeline,
+  type CleanupLevel,
+  type CleanupSource,
+} from "@/lib/cleanup";
 import { COPY, type Locale, type QuickUtterance } from "@/lib/i18n";
 import {
+  computeHudAudioLevel,
+  evaluateSpeechGateWithMetrics,
+  MIN_RECORDING_DURATION_MS,
+} from "@/lib/pipeline/capture";
+import { computeCursorInsertion } from "@/lib/pipeline/inject";
+import {
+  sanitizeTranscript,
+  type DictationLanguage,
+} from "@/lib/pipeline/sttSanitize";
+import {
+  decodeBlobToPcm16k,
   DEFAULT_WEB_MODEL,
   WEB_WHISPER_MODELS,
   WebSttError,
@@ -17,18 +32,51 @@ import {
 type TriggerMode = "hold" | "toggle";
 type IdleHudMode = "hidden" | "minimal_bar";
 
+interface PipelineMetrics {
+  recordMs: number;
+  sttMs: number;
+  cleanupMs: number;
+  totalMs: number;
+}
+
+interface DictationRecord {
+  id: string;
+  timeLabel: string;
+  rawText: string;
+  finalText: string;
+  cleanupSource: CleanupSource;
+  metrics: PipelineMetrics;
+}
+
 interface LiveDictaWorkspaceProps {
   locale: Locale;
 }
 
 const CLEANUP_LEVELS: CleanupLevel[] = ["off", "light", "medium"];
+const DICTATION_LANGS: DictationLanguage[] = ["auto", "es", "en"];
 const WEB_MODEL_IDS: WebWhisperModelId[] = ["base", "small", "turbo"];
+const MAX_HISTORY_RECORDS = 10;
+
+function formatTimeLabel(locale: Locale): string {
+  try {
+    return new Intl.DateTimeFormat(locale === "es" ? "es-AR" : "en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).format(new Date());
+  } catch {
+    return "";
+  }
+}
 
 export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
   const t = COPY[locale].workspace;
 
   const [note, setNote] = useState<string>(COPY[locale].workspace.initialNote);
   const [triggerMode, setTriggerMode] = useState<TriggerMode>("hold");
+  const [dictationLang, setDictationLang] = useState<DictationLanguage>(locale);
+  const [langPinnedByUser, setLangPinnedByUser] = useState(false);
   const [cleanupLevel, setCleanupLevel] = useState<CleanupLevel>("medium");
   const [idleMode, setIdleMode] = useState<IdleHudMode>("minimal_bar");
 
@@ -41,10 +89,12 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
   const [pastedFlash, setPastedFlash] = useState(false);
   const [editorFocused, setEditorFocused] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedRecordId, setCopiedRecordId] = useState<string | null>(null);
 
   const [partialText, setPartialText] = useState<string>("");
-  const [lastRaw, setLastRaw] = useState<string | null>(null);
-  const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
+  const [lastRecord, setLastRecord] = useState<DictationRecord | null>(null);
+  const [history, setHistory] = useState<DictationRecord[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const [selectedModel, setSelectedModel] = useState<WebWhisperModelId>(DEFAULT_WEB_MODEL);
   const [modelStatus, setModelStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
@@ -63,8 +113,9 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
   const isBusyRef = useRef<boolean>(false);
   const resetTimerRef = useRef<number>(0);
   const scriptTimersRef = useRef<number[]>([]);
+  const lastInjectionRef = useRef<{ text: string; atMs: number } | null>(null);
 
-  // Keep initial sample note & resting HUD label synced with active locale before user edits
+  // Keep initial sample note, dictation default & resting HUD label synced with active locale before user edits
   const prevLocaleRef = useRef<Locale>(locale);
   useEffect(() => {
     const prevLocale = prevLocaleRef.current;
@@ -74,12 +125,15 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
           ? COPY[locale].workspace.initialNote
           : current,
       );
+      if (!langPinnedByUser) {
+        setDictationLang(locale);
+      }
       if (!hasInteracted) {
         setHudLabel(COPY[locale].workspace.listening);
       }
       prevLocaleRef.current = locale;
     }
-  }, [locale, hasInteracted]);
+  }, [locale, hasInteracted, langPinnedByUser]);
 
   useEffect(() => {
     const unsub = webWhisperEngine.subscribe((info) => {
@@ -170,30 +224,39 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     const el = textareaRef.current;
 
     setNote((prev) => {
-      if (!el) {
-        return prev ? `${prev.trimEnd()} ${clean}` : clean;
-      }
-      const isFocused = document.activeElement === el;
-      const rawStart = el.selectionStart ?? prev.length;
-      const rawEnd = el.selectionEnd ?? prev.length;
+      const isFocused = el ? document.activeElement === el : false;
+      const rawStart = el?.selectionStart ?? prev.length;
+      const rawEnd = el?.selectionEnd ?? prev.length;
       const start = !isFocused && rawStart === 0 && rawEnd === 0 ? prev.length : rawStart;
       const end = !isFocused && rawStart === 0 && rawEnd === 0 ? prev.length : rawEnd;
-      const before = prev.slice(0, start);
-      const after = prev.slice(end);
-      const needsLeadSpace = before.length > 0 && !/[\s\n]$/.test(before);
-      const needsTrailSpace = after.length > 0 && !/^[\s\n.,!?;:]/.test(after);
-      const insertion = `${needsLeadSpace ? " " : ""}${clean}${needsTrailSpace ? " " : ""}`;
-      const next = `${before}${insertion}${after}`;
-      const nextCaret = before.length + insertion.length;
-      window.requestAnimationFrame(() => {
-        el.selectionStart = nextCaret;
-        el.selectionEnd = nextCaret;
-      });
-      return next;
+
+      const { nextText, nextCaret } = computeCursorInsertion(
+        prev,
+        start,
+        end,
+        clean,
+        lastInjectionRef.current,
+        Date.now(),
+      );
+
+      lastInjectionRef.current = { text: clean, atMs: Date.now() };
+
+      if (el) {
+        window.requestAnimationFrame(() => {
+          el.selectionStart = nextCaret;
+          el.selectionEnd = nextCaret;
+        });
+      }
+      return nextText;
     });
 
     setPastedFlash(true);
     window.setTimeout(() => setPastedFlash(false), 650);
+  }, []);
+
+  const pushRecord = useCallback((record: DictationRecord) => {
+    setLastRecord(record);
+    setHistory((prev) => [record, ...prev].slice(0, MAX_HISTORY_RECORDS));
   }, []);
 
   const handlePreloadModel = async () => {
@@ -262,7 +325,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
         });
       }
 
-      // Live RMS audio metering for the 9-bar HUD waveform
+      // Live RMS audio metering using dicta's exact capture.rs curve: clamp((rms * 6.5)^0.75, 0, 1)
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -272,19 +335,18 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
       source.connect(analyser);
-      const dataArray = new Uint8Array(analyser.fftSize);
+      const dataArray = new Float32Array(analyser.fftSize);
 
       const updateMeter = () => {
         if (!isRecordingRef.current) return;
-        analyser.getByteTimeDomainData(dataArray);
+        analyser.getFloatTimeDomainData(dataArray);
         let sumSq = 0;
         for (let i = 0; i < dataArray.length; i++) {
-          const norm = (dataArray[i]! - 128) / 128;
-          sumSq += norm * norm;
+          const s = dataArray[i]!;
+          sumSq += s * s;
         }
         const rms = Math.sqrt(sumSq / dataArray.length);
-        const scaled = Math.min(1, Math.max(0.16, rms * 5.2));
-        setAudioLevel(scaled);
+        setAudioLevel(computeHudAudioLevel(rms));
         meterRafRef.current = window.requestAnimationFrame(updateMeter);
       };
 
@@ -338,7 +400,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     isRecordingRef.current = false;
     setKeyPressed(false);
 
-    const elapsedRecord = performance.now() - recordStartedAtRef.current;
+    const recordMs = Math.round(performance.now() - recordStartedAtRef.current);
     const recorder = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
 
@@ -359,15 +421,28 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
 
     stopMeterAndStream();
 
-    if (elapsedRecord < 320 || blob.size < 400) {
+    // Fast path for accidental micro-taps (< 250 ms) matching capture.rs MIN_RECORDING_DURATION_MS
+    if (recordMs < MIN_RECORDING_DURATION_MS || blob.size < 256) {
       setPhase("error");
-      setHudLabel(t.noSpeech);
-      scheduleReturnToIdle(2000);
+      setHudLabel(t.tooShortGate);
+      scheduleReturnToIdle(1800);
       return;
     }
 
     isBusyRef.current = true;
+    const pipelineStart = performance.now();
     try {
+      // Decode un-boosted 16 kHz PCM and evaluate dicta's windowed speech-energy gate
+      // BEFORE loading/running Whisper so room noise & silent taps never burn inference.
+      const rawPcm16k = await decodeBlobToPcm16k(blob);
+      const gate = evaluateSpeechGateWithMetrics(rawPcm16k, recordMs);
+      if (gate.decision === "too_short" || gate.decision === "silence") {
+        setPhase("error");
+        setHudLabel(gate.decision === "too_short" ? t.tooShortGate : t.silenceGate);
+        scheduleReturnToIdle(2000);
+        return;
+      }
+
       if (!webWhisperEngine.isLoaded) {
         setModelStatus("loading");
         setPhase("loading");
@@ -380,37 +455,55 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
       setPhase("transcribing");
       setHudLabel(t.transcribing);
 
-      const { text: raw, elapsedMs } = await webWhisperEngine.transcribeBlob(
-        blob,
-        {
-          language: locale,
+      const { text: sanitizedStt, elapsedMs: sttMs } =
+        await webWhisperEngine.transcribePcm16k(rawPcm16k, {
+          language: dictationLang,
           modelId: selectedModel,
           onPartial: (partial) => setPartialText(partial),
-        },
-      );
+        });
 
       setPartialText("");
-      if (!raw) {
+      if (!sanitizedStt) {
         setPhase("error");
         setHudLabel(t.noSpeech);
         scheduleReturnToIdle(2200);
         return;
       }
 
-      const cleaned = cleanTranscript(raw, cleanupLevel);
-      if (cleanupLevel !== "off" && cleaned !== raw) {
+      const cleanup = runCleanupPipeline(sanitizedStt, cleanupLevel);
+      if (cleanupLevel !== "off" && cleanup.text !== sanitizedStt) {
         setPhase("cleaning");
         setHudLabel(t.cleaning);
-        await new Promise((r) => window.setTimeout(r, 180));
-        setLastRaw(raw);
-      } else {
-        setLastRaw(null);
+        await new Promise((r) => window.setTimeout(r, 150));
       }
 
-      insertAtCursor(cleaned);
-      setLastLatencyMs(elapsedMs);
+      if (!cleanup.text.trim()) {
+        setPhase("error");
+        setHudLabel(t.noSpeech);
+        scheduleReturnToIdle(2000);
+        return;
+      }
+
+      insertAtCursor(cleanup.text);
+      const totalMs = Math.max(1, Math.round(performance.now() - pipelineStart));
+      const processMs = sttMs + cleanup.elapsedMs;
+
+      pushRecord({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        timeLabel: formatTimeLabel(locale),
+        rawText: sanitizedStt,
+        finalText: cleanup.text,
+        cleanupSource: cleanup.source,
+        metrics: {
+          recordMs,
+          sttMs,
+          cleanupMs: cleanup.elapsedMs,
+          totalMs,
+        },
+      });
+
       setPhase("done");
-      setHudLabel(t.pastedMs(elapsedMs));
+      setHudLabel(t.pastedMs(processMs));
       scheduleReturnToIdle(3200);
     } catch (err) {
       setPartialText("");
@@ -430,8 +523,10 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     }
   }, [
     cleanupLevel,
+    dictationLang,
     insertAtCursor,
     locale,
+    pushRecord,
     scheduleReturnToIdle,
     selectedModel,
     stopMeterAndStream,
@@ -488,7 +583,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     };
   }, [startVoiceCapture, stopVoiceCapture, triggerMode]);
 
-  // Instant spoken-phrase playback so visitors can feel the exact HUD -> cleanup -> paste motion without mic permission
+  // Spoken-phrase playback running the real sanitizeTranscript -> runCleanupPipeline -> computeCursorInsertion stages
   const runSpokenPhrase = (utterance: QuickUtterance) => {
     if (isRecordingRef.current || isBusyRef.current) return;
     clearScheduled();
@@ -499,12 +594,14 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     setHudLabel(t.listening);
     setAudioLevel(null);
 
+    const sanitized = sanitizeTranscript(utterance.raw);
+
     const t1 = window.setTimeout(() => {
       setKeyPressed(false);
       setPhase("transcribing");
       setHudLabel(t.transcribing);
-      setPartialText(utterance.raw.slice(0, Math.floor(utterance.raw.length * 0.55)) + "…");
-    }, 900);
+      setPartialText(sanitized.slice(0, Math.floor(sanitized.length * 0.55)) + "…");
+    }, 820);
 
     const t2 = window.setTimeout(() => {
       setPartialText("");
@@ -512,19 +609,33 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
         setPhase("cleaning");
         setHudLabel(t.cleaning);
       }
-    }, 1500);
+    }, 1360);
 
     const t3 = window.setTimeout(() => {
-      const cleaned = cleanTranscript(utterance.raw, cleanupLevel);
-      setLastRaw(cleanupLevel !== "off" && cleaned !== utterance.raw ? utterance.raw : null);
-      insertAtCursor(cleaned);
-      const latency = cleanupLevel === "off" ? 198 : 246;
-      setLastLatencyMs(latency);
+      const cleanup = runCleanupPipeline(sanitized, cleanupLevel);
+      insertAtCursor(cleanup.text);
+      const sttMs = 198;
+      const processMs = sttMs + cleanup.elapsedMs;
+
+      pushRecord({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        timeLabel: formatTimeLabel(locale),
+        rawText: sanitized,
+        finalText: cleanup.text,
+        cleanupSource: cleanup.source,
+        metrics: {
+          recordMs: 820,
+          sttMs,
+          cleanupMs: cleanup.elapsedMs,
+          totalMs: processMs,
+        },
+      });
+
       setPhase("done");
-      setHudLabel(t.pastedMs(latency));
+      setHudLabel(t.pastedMs(processMs));
       isBusyRef.current = false;
       scheduleReturnToIdle(3200);
-    }, cleanupLevel === "off" ? 1560 : 1960);
+    }, cleanupLevel === "off" ? 1420 : 1780);
 
     scriptTimersRef.current = [t1, t2, t3];
   };
@@ -535,6 +646,18 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
       await navigator.clipboard.writeText(note);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Ignore clipboard rejection in restricted contexts
+    }
+  };
+
+  const handleCopyRecord = async (record: DictationRecord) => {
+    try {
+      await navigator.clipboard.writeText(record.finalText);
+      setCopiedRecordId(record.id);
+      window.setTimeout(() => {
+        setCopiedRecordId((curr) => (curr === record.id ? null : curr));
+      }, 1400);
     } catch {
       // Ignore clipboard rejection in restricted contexts
     }
@@ -567,6 +690,17 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
               </div>
 
               <div className="l-ws-toolbar__actions">
+                {history.length > 0 && (
+                  <button
+                    type="button"
+                    className={`l-ws-mini-btn ${historyOpen ? "is-active" : ""}`}
+                    aria-expanded={historyOpen}
+                    onClick={() => setHistoryOpen((open) => !open)}
+                  >
+                    <History size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>{t.historyBtn(history.length)}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="l-ws-mini-btn"
@@ -584,8 +718,8 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
                   className="l-ws-mini-btn"
                   onClick={() => {
                     setNote("");
-                    setLastRaw(null);
-                    setLastLatencyMs(null);
+                    setLastRecord(null);
+                    lastInjectionRef.current = null;
                     textareaRef.current?.focus();
                   }}
                 >
@@ -614,21 +748,107 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
                 </p>
               )}
 
-              {lastRaw && (
+              {lastRecord && (
                 <div className="l-ws-diff-bar">
-                  <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
-                  <p className="l-ws-diff-bar__text">
-                    <strong>{t.rawPrefix}</strong> {lastRaw}
-                  </p>
-                  {lastLatencyMs !== null && (
-                    <span className="l-ws-latency">{lastLatencyMs} ms</span>
-                  )}
+                  <Sparkles size={14} strokeWidth={2} className="l-ws-diff-bar__icon" aria-hidden="true" />
+                  <div className="l-ws-diff-bar__content">
+                    <div className="l-ws-diff-bar__meta">
+                      <span className={`l-ws-source-pill l-ws-source-pill--${lastRecord.cleanupSource}`}>
+                        {t.cleanupSourceLabels[lastRecord.cleanupSource]}
+                      </span>
+                      <span className="l-ws-latency">
+                        {t.stageTiming(lastRecord.metrics.sttMs, lastRecord.metrics.cleanupMs)}
+                      </span>
+                    </div>
+                    <p className="l-ws-diff-bar__text">
+                      {lastRecord.rawText !== lastRecord.finalText ? (
+                        <>
+                          <strong>{t.rawPrefix}</strong> {lastRecord.rawText}
+                        </>
+                      ) : (
+                        t.unchangedNote
+                      )}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {historyOpen && history.length > 0 && (
+                <div className="l-ws-history" role="region" aria-label={t.historyTitle}>
+                  <div className="l-ws-history__head">
+                    <span className="l-ws-history__title">{t.historyTitle}</span>
+                    <button
+                      type="button"
+                      className="l-ws-history__close"
+                      onClick={() => setHistoryOpen(false)}
+                    >
+                      {t.historyClose}
+                    </button>
+                  </div>
+                  <ul className="l-ws-history__list">
+                    {history.map((rec) => (
+                      <li key={rec.id} className="l-ws-history__item">
+                        <div className="l-ws-history__row">
+                          <div className="l-ws-history__meta">
+                            {rec.timeLabel && (
+                              <span className="l-ws-history__time">{rec.timeLabel}</span>
+                            )}
+                            <span className={`l-ws-source-pill l-ws-source-pill--${rec.cleanupSource}`}>
+                              {t.cleanupSourceLabels[rec.cleanupSource]}
+                            </span>
+                            <span className="l-ws-latency">
+                              {t.stageTiming(rec.metrics.sttMs, rec.metrics.cleanupMs)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="l-ws-mini-btn l-ws-history__copy"
+                            onClick={() => void handleCopyRecord(rec)}
+                          >
+                            {copiedRecordId === rec.id ? (
+                              <Check size={14} strokeWidth={2.4} aria-hidden="true" />
+                            ) : (
+                              <Copy size={14} strokeWidth={2} aria-hidden="true" />
+                            )}
+                            <span>{copiedRecordId === rec.id ? t.copied : t.copy}</span>
+                          </button>
+                        </div>
+                        <p className="l-ws-history__final">{rec.finalText}</p>
+                        {rec.rawText !== rec.finalText && (
+                          <p className="l-ws-history__raw">
+                            <strong>{t.rawPrefix}</strong> {rec.rawText}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>
 
-            {/* Settings strip right inside the workspace */}
+            {/* Settings strip right inside the workspace (mirrors dicta General settings) */}
             <div className="l-ws-strip">
+              <div
+                className="l-ws-seg"
+                role="group"
+                aria-label={t.dictationLangAria}
+              >
+                {DICTATION_LANGS.map((lang) => (
+                  <button
+                    key={lang}
+                    type="button"
+                    aria-pressed={dictationLang === lang}
+                    className="l-ws-seg__btn"
+                    onClick={() => {
+                      setLangPinnedByUser(true);
+                      setDictationLang(lang);
+                    }}
+                  >
+                    {t.dictationLangLabels[lang]}
+                  </button>
+                ))}
+              </div>
+
               <div
                 className="l-ws-seg"
                 role="group"

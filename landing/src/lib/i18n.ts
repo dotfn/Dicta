@@ -1,4 +1,5 @@
-import type { CleanupLevel } from "@/lib/cleanup";
+import type { CleanupLevel, CleanupSource } from "@/lib/cleanup";
+import type { DictationLanguage } from "@/lib/pipeline/sttSanitize";
 
 export type Locale = "es" | "en";
 
@@ -77,6 +78,8 @@ export interface LandingCopy {
     micDenied: string;
     micUnavailable: string;
     noSpeech: string;
+    tooShortGate: string;
+    silenceGate: string;
     modelError: string;
     transcribeError: string;
     modelDownloadHint: string;
@@ -84,8 +87,11 @@ export interface LandingCopy {
     modeAria: string;
     holdMode: string;
     toggleMode: string;
+    dictationLangAria: string;
+    dictationLangLabels: Record<DictationLanguage, string>;
     cleanupAria: string;
     cleanupLabels: Record<CleanupLevel, string>;
+    cleanupSourceLabels: Record<CleanupSource, string>;
     idleHudAria: string;
     idleHidden: string;
     idleMinimal: string;
@@ -99,7 +105,12 @@ export interface LandingCopy {
     copy: string;
     copied: string;
     clear: string;
+    historyBtn: (count: number) => string;
+    historyTitle: string;
+    historyClose: string;
     rawPrefix: string;
+    unchangedNote: string;
+    stageTiming: (sttMs: number, cleanupMs: number) => string;
     engineNoteIdle: (modelLabel: string, sizeHint: string) => string;
     engineNoteReady: (modelLabel: string, device: "webgpu" | "wasm") => string;
     modelSelectAria: string;
@@ -240,6 +251,8 @@ export const COPY: Record<Locale, LandingCopy> = {
       micDenied: "Falta permiso de Micrófono",
       micUnavailable: "Micrófono no disponible",
       noSpeech: "No se detectó voz",
+      tooShortGate: "Muy corto (< 250 ms) · omitido",
+      silenceGate: "Solo silencio · sin inferencia",
       modelError: "No se pudo cargar Whisper",
       transcribeError: "No se pudo transcribir el audio",
       modelDownloadHint: "Primera vez: descarga el modelo elegido y queda en caché.",
@@ -247,11 +260,23 @@ export const COPY: Record<Locale, LandingCopy> = {
       modeAria: "Modo de activación",
       holdMode: "Mantener",
       toggleMode: "Alternar",
+      dictationLangAria: "Idioma del dictado",
+      dictationLangLabels: {
+        auto: "Auto",
+        es: "ES",
+        en: "EN",
+      },
       cleanupAria: "Nivel de limpieza",
       cleanupLabels: {
         off: "Sin limpieza",
         light: "Suave",
         medium: "Media",
+      },
+      cleanupSourceLabels: {
+        raw: "Crudo",
+        deterministic: "Determinista",
+        self_correction: "Autocorrección",
+        drift_fallback: "Anti-deriva",
       },
       idleHudAria: "Indicador en reposo",
       idleHidden: "Oculta",
@@ -269,15 +294,21 @@ export const COPY: Record<Locale, LandingCopy> = {
           raw: "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina.Además revisá dotfn.dev",
         },
         {
-          id: "spanglish",
-          label: "Build en Metal",
-          raw: "mmm, dejemos el shader de Metal cacheado y subamos el release el lunes, digo el martes a la mañana",
+          id: "build-check",
+          label: "Build v1.2",
+          raw: "mmm, necesito revisar este documento y el el build v1.2 en tauri.conf.json",
         },
       ],
       copy: "Copiar",
       copied: "Copiado",
       clear: "Vaciar",
+      historyBtn: (count) => `Historial (${count})`,
+      historyTitle: "Historial de esta sesión",
+      historyClose: "Ocultar",
       rawPrefix: "Crudo:",
+      unchangedNote: "Gate OK · sin cambios en el texto",
+      stageTiming: (sttMs, cleanupMs) =>
+        `STT ${sttMs} ms · Limp. ${cleanupMs < 1 ? "<1" : cleanupMs} ms`,
       engineNoteIdle: (modelLabel, sizeHint) =>
         `${modelLabel} (${sizeHint}) en tu navegador vía runonweb (WebGPU/WASM).`,
       engineNoteReady: (modelLabel, device) =>
@@ -556,6 +587,8 @@ export const COPY: Record<Locale, LandingCopy> = {
       micDenied: "Microphone permission required",
       micUnavailable: "Microphone unavailable",
       noSpeech: "No speech detected",
+      tooShortGate: "Too short (< 250 ms) · skipped",
+      silenceGate: "Silence only · skipped STT",
       modelError: "Could not load Whisper",
       transcribeError: "Could not transcribe audio",
       modelDownloadHint: "First run downloads the selected model and caches it locally.",
@@ -563,11 +596,23 @@ export const COPY: Record<Locale, LandingCopy> = {
       modeAria: "Activation mode",
       holdMode: "Hold",
       toggleMode: "Toggle",
+      dictationLangAria: "Dictation language",
+      dictationLangLabels: {
+        auto: "Auto",
+        es: "ES",
+        en: "EN",
+      },
       cleanupAria: "Cleanup level",
       cleanupLabels: {
         off: "Off",
         light: "Light",
         medium: "Medium",
+      },
+      cleanupSourceLabels: {
+        raw: "Raw",
+        deterministic: "Deterministic",
+        self_correction: "Self-correction",
+        drift_fallback: "Drift guard",
       },
       idleHudAria: "Indicator when idle",
       idleHidden: "Hidden",
@@ -585,15 +630,21 @@ export const COPY: Record<Locale, LandingCopy> = {
           raw: "um, uh... let's meet tomorrow at two, actually at three at the office.Also check dotfn.dev",
         },
         {
-          id: "metal",
-          label: "Metal build",
-          raw: "uh let's keep the Metal shader cached and ship the build on Friday, no wait make it Monday morning",
+          id: "build-check",
+          label: "Build v1.2",
+          raw: "uh I need to review the the v1.2 build in tauri.conf.json and U.S.A. notes",
         },
       ],
       copy: "Copy",
       copied: "Copied",
       clear: "Clear",
+      historyBtn: (count) => `History (${count})`,
+      historyTitle: "Session history",
+      historyClose: "Hide",
       rawPrefix: "Raw:",
+      unchangedNote: "Speech gate OK · text kept intact",
+      stageTiming: (sttMs, cleanupMs) =>
+        `STT ${sttMs} ms · Clean ${cleanupMs < 1 ? "<1" : cleanupMs} ms`,
       engineNoteIdle: (modelLabel, sizeHint) =>
         `${modelLabel} (${sizeHint}) in your browser via runonweb (WebGPU/WASM).`,
       engineNoteReady: (modelLabel, device) =>

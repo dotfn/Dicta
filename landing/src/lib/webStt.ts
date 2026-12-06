@@ -1,6 +1,14 @@
 "use client";
 
 import type { ProgressInfo } from "runonweb/core";
+import { TARGET_SAMPLE_RATE } from "@/lib/pipeline/capture";
+import {
+  dictationLanguageToWhisperCode,
+  prepareSamplesForWhisper,
+  sanitizeTranscript,
+  stripWhisperArtifacts,
+  type DictationLanguage,
+} from "@/lib/pipeline/sttSanitize";
 
 export type WebWhisperModelId = "base" | "small" | "turbo";
 
@@ -34,8 +42,6 @@ export const WEB_WHISPER_MODELS: Record<WebWhisperModelId, WebWhisperModelSpec> 
 
 export const DEFAULT_WEB_MODEL: WebWhisperModelId = "small";
 
-const TARGET_SAMPLE_RATE = 16_000;
-
 export type WebSttErrorKind = "download" | "transcribe";
 
 export class WebSttError extends Error {
@@ -66,10 +72,11 @@ type ASRPipeline = {
 
 /**
  * Decode recorded audio and resample cleanly to 16 kHz mono using OfflineAudioContext
- * (browser native polyphase anti-aliasing resampler instead of linear interpolation),
- * then trim dead silence and gently normalize soft speech peaks.
+ * (browser native polyphase anti-aliasing resampler instead of linear interpolation).
+ * Returns un-boosted 16 kHz PCM so dicta's exact speech-energy gate can evaluate
+ * true microphone levels before gain normalization or Whisper inference.
  */
-async function decodeAndPreparePcm16k(blob: Blob): Promise<Float32Array> {
+export async function decodeBlobToPcm16k(blob: Blob): Promise<Float32Array> {
   const arrayBuffer = await blob.arrayBuffer();
   const AudioCtx =
     window.AudioContext ||
@@ -91,8 +98,14 @@ async function decodeAndPreparePcm16k(blob: Blob): Promise<Float32Array> {
   src.connect(offline.destination);
   src.start(0);
   const rendered = await offline.startRendering();
-  const pcm = rendered.getChannelData(0);
+  return new Float32Array(rendered.getChannelData(0));
+}
 
+/**
+ * Trims dead leading/trailing silence, gently normalizes soft speech peaks,
+ * and applies dicta's 1.1 s trailing silence padding for short clips.
+ */
+function prepareValidatedPcmForWhisper(pcm: Float32Array): Float32Array | null {
   // Trim leading/trailing near-silence while keeping 180 ms natural padding
   const threshold = 0.008;
   const padSamples = Math.round(TARGET_SAMPLE_RATE * 0.18);
@@ -118,7 +131,7 @@ async function decodeAndPreparePcm16k(blob: Blob): Promise<Float32Array> {
     }
   }
 
-  return trimmed;
+  return prepareSamplesForWhisper(trimmed);
 }
 
 function selectDtype(
@@ -375,20 +388,28 @@ class BrowserWhisperEngine {
     }
   }
 
-  async transcribeBlob(
-    blob: Blob,
+  async transcribePcm16k(
+    rawPcm16k: Float32Array,
     options: {
-      language?: "es" | "en";
+      language?: DictationLanguage;
       modelId?: WebWhisperModelId;
       onPartial?: (partial: string) => void;
     } = {},
   ): Promise<{ text: string; device: "webgpu" | "wasm"; elapsedMs: number }> {
+    const prepared = prepareValidatedPcmForWhisper(rawPcm16k);
+    if (!prepared) {
+      return {
+        text: "",
+        device: this.resolvedDevice ?? "wasm",
+        elapsedMs: 0,
+      };
+    }
+
     const pipe = await this.ensureLoaded(options.modelId);
     const started = performance.now();
 
     try {
-      const pcm16k = await decodeAndPreparePcm16k(blob);
-      const langName = options.language === "en" ? "english" : "spanish";
+      const whisperLang = dictationLanguageToWhisperCode(options.language ?? "auto");
 
       let streamed = "";
       let streamer: unknown;
@@ -400,7 +421,7 @@ class BrowserWhisperEngine {
           skip_special_tokens: true,
           callback_function: (piece: string) => {
             acc += piece;
-            const next = acc.replace(/\s+/g, " ").trim();
+            const next = sanitizeTranscript(acc);
             if (next) {
               streamed = next;
               options.onPartial?.(next);
@@ -409,23 +430,24 @@ class BrowserWhisperEngine {
         });
       }
 
-      const raw = await pipe(pcm16k, {
-        language: langName,
+      const callOptions: Record<string, unknown> = {
         task: "transcribe",
         chunk_length_s: 30,
         stride_length_s: 5,
         return_timestamps: false,
         force_full_sequences: false,
+        ...(whisperLang ? { language: whisperLang } : {}),
         ...(streamer ? { streamer } : {}),
-      });
+      };
+
+      const raw = await pipe(prepared, callOptions);
 
       const items = Array.isArray(raw) ? raw : [raw];
-      const finalText =
-        items
-          .map((item) => item.text ?? "")
-          .join(" ")
-          .replace(/\s+/g, " ")
-          .trim() || streamed;
+      const parts = items
+        .map((item) => stripWhisperArtifacts(item.text ?? ""))
+        .filter(Boolean);
+      const joined = parts.join(" ").replace(/\s+/g, " ").trim();
+      const finalText = sanitizeTranscript(joined || streamed);
 
       const elapsedMs = Math.max(1, Math.round(performance.now() - started));
       return {
@@ -441,6 +463,18 @@ class BrowserWhisperEngine {
           : "Failed to transcribe recorded audio";
       throw new WebSttError("transcribe", message, { cause: err });
     }
+  }
+
+  async transcribeBlob(
+    blob: Blob,
+    options: {
+      language?: DictationLanguage;
+      modelId?: WebWhisperModelId;
+      onPartial?: (partial: string) => void;
+    } = {},
+  ): Promise<{ text: string; device: "webgpu" | "wasm"; elapsedMs: number }> {
+    const pcm16k = await decodeBlobToPcm16k(blob);
+    return this.transcribePcm16k(pcm16k, options);
   }
 }
 
