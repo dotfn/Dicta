@@ -2234,10 +2234,10 @@ textarea {
 
 .l-creator-profile {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--sp-16);
   min-width: 0;
-  flex: 1 1 340px;
+  flex: 1 1 380px;
 }
 
 .l-creator-avatar {
@@ -2287,11 +2287,18 @@ textarea {
   color: var(--l-text-2);
 }
 
+.l-creator-role {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--l-text);
+  line-height: 1.4;
+}
+
 .l-creator-bio {
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--l-text-2);
-  max-width: 58ch;
+  max-width: 64ch;
 }
 
 .l-creator-links {
@@ -2305,7 +2312,10 @@ textarea {
 .l-rc-deck {
   --rc-closed: 76px;
   --rc-gap: 12px;
-  --rc-open: calc(100cqw - 4 * var(--rc-closed) - 4 * var(--rc-gap));
+  --rc-open: calc(
+    100cqw - var(--rc-siblings, 2) * var(--rc-closed) -
+      var(--rc-siblings, 2) * var(--rc-gap)
+  );
   container-type: inline-size;
   display: flex;
   gap: var(--rc-gap);
@@ -2991,6 +3001,12 @@ textarea {
 
   .l-creator-head {
     padding: var(--sp-16);
+  }
+
+  .l-creator-profile {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--sp-12);
   }
 
   .l-rc-card__expanded {

@@ -177,6 +177,7 @@ export interface LandingCopy {
     heading: string;
     intro: string;
     location: string;
+    role: string;
     bio: string;
     projectsAria: string;
     visitLabel: string;
@@ -445,10 +446,11 @@ export const COPY: Record<Locale, LandingCopy> = {
     creator: {
       heading: "Parte del ecosistema dotfn",
       intro:
-        "dicta comparte diseño, criterio local-first y herramientas nativas con el resto de los productos que armé y publiqué.",
+        "dicta comparte lenguaje visual, criterio local-first y herramientas nativas con las otras apps de escritorio que diseñé y publiqué.",
       location: "Mar del Plata, Argentina",
-      bio: "Full Stack Engineer con formación en diseño multimedial y UX. Construyo productos web y apps nativas para macOS de punta a punta, sin handoff.",
-      projectsAria: "Otros productos construidos por Nicolás Jiménez (dotfn)",
+      role: "Full Stack Engineer · Mentalidad Forward Deployed",
+      bio: "Diseño, programo y llevo productos digitales a producción de punta a punta, combinando diseño multimedial, ingeniería de software e IA sin handoff ni agencias en el medio. Cofundé BondiMDP (22,9k usuarios orgánicos en 90 días y premio ATiCMA 2026) y armo herramientas nativas para macOS y escritorio pensadas para problemas reales.",
+      projectsAria: "Otras apps de escritorio construidas por Nicolás Jiménez (dotfn)",
       visitLabel: "Abrir sitio",
       caseLabel: "Ver caso",
       projects: [
@@ -490,32 +492,6 @@ export const COPY: Record<Locale, LandingCopy> = {
           icon: "/media/dotfn/brewmenu.png",
           url: "https://brewmenu.vercel.app",
           caseUrl: "https://dotfn.dev/proyectos/brewmenu",
-        },
-        {
-          id: "bondimdp",
-          name: "BondiMDP",
-          year: "2026",
-          category: "Transporte público · Mar del Plata",
-          highlight: "Ganador ATiCMA 2026",
-          description:
-            "Arribos de colectivos en tiempo real para 50 líneas y +500 paradas. 22.893 usuarios activos en 90 días, 100 % orgánico.",
-          proof: ["22,9k usuarios", "Next.js PWA", "Google Play"],
-          icon: "/media/dotfn/bondimdp.jpg",
-          url: "https://bondimdp.com.ar",
-          caseUrl: "https://dotfn.dev/proyectos/bondimdp",
-        },
-        {
-          id: "dotfn-macroblank",
-          name: "dotfn-macroblank",
-          year: "2026",
-          category: "Archivo editorial 3D",
-          highlight: "79 discos catalogados",
-          description:
-            "Hojear 79 lanzamientos por su arte de tapa en una pila 3D interactiva con Next.js, View Transitions nativas y Web Audio.",
-          proof: ["Pila 3D", "View Transitions", "Web Audio"],
-          icon: "/media/dotfn/macroblank.png",
-          url: "https://dotfn-macroblank.vercel.app",
-          caseUrl: "https://dotfn.dev/proyectos/dotfn-macroblank",
         },
       ],
     },
@@ -781,10 +757,11 @@ export const COPY: Record<Locale, LandingCopy> = {
     creator: {
       heading: "Part of the dotfn ecosystem",
       intro:
-        "dicta shares its design language, local-first mindset, and native macOS craft with the other products I've shipped.",
+        "dicta shares its design language, local-first mindset, and native macOS craft with the other desktop apps I've designed and shipped.",
       location: "Mar del Plata, Argentina",
-      bio: "Full Stack Engineer with a multimedia design & UX background. Building web products and native macOS apps end-to-end with zero handoff.",
-      projectsAria: "Other products shipped by Nicolás Jiménez (dotfn)",
+      role: "Full Stack Engineer · Forward Deployed mindset",
+      bio: "I design, build, and ship digital products end to end—combining multimedia design, software engineering, and AI with zero handoff or agency layers. Alongside co-founding BondiMDP (22.9k organic users in 90 days, ATiCMA 2026 winner), I build local-first macOS and desktop tools for real everyday problems.",
+      projectsAria: "Other desktop apps shipped by Nicolás Jiménez (dotfn)",
       visitLabel: "Open site",
       caseLabel: "Case study",
       projects: [
@@ -799,7 +776,7 @@ export const COPY: Record<Locale, LandingCopy> = {
           proof: ["Tauri + Three.js", "Mac, Win & Linux", "Open source"],
           icon: "/media/dotfn/lumus-control.png",
           url: "https://lumus-control.vercel.app",
-          caseUrl: "https://dotfn.dev/en/proyectos/lumus-control",
+          caseUrl: "https://dotfn.dev/en/projects/lumus-control",
         },
         {
           id: "dotphin",
@@ -812,7 +789,7 @@ export const COPY: Record<Locale, LandingCopy> = {
           proof: ["SwiftUI", "Keyboard-first", "Open source"],
           icon: "/media/dotfn/dotphin.png",
           url: "https://dotphin.vercel.app",
-          caseUrl: "https://dotfn.dev/en/proyectos/dotphin",
+          caseUrl: "https://dotfn.dev/en/projects/dotphin",
         },
         {
           id: "brewmenu",
@@ -825,33 +802,7 @@ export const COPY: Record<Locale, LandingCopy> = {
           proof: ["Swift / SwiftUI", "Menu bar", "Open source"],
           icon: "/media/dotfn/brewmenu.png",
           url: "https://brewmenu.vercel.app",
-          caseUrl: "https://dotfn.dev/en/proyectos/brewmenu",
-        },
-        {
-          id: "bondimdp",
-          name: "BondiMDP",
-          year: "2026",
-          category: "Public transit · Mar del Plata",
-          highlight: "ATiCMA 2026 Winner",
-          description:
-            "Real-time bus arrivals across 50 routes and 500+ stops. 22,893 active users in 90 days, 100% organic growth.",
-          proof: ["22.9k users", "Next.js PWA", "Google Play"],
-          icon: "/media/dotfn/bondimdp.jpg",
-          url: "https://bondimdp.com.ar",
-          caseUrl: "https://dotfn.dev/en/proyectos/bondimdp",
-        },
-        {
-          id: "dotfn-macroblank",
-          name: "dotfn-macroblank",
-          year: "2026",
-          category: "3D editorial archive",
-          highlight: "79 releases archived",
-          description:
-            "Flip through 79 music releases by cover art in an interactive 3D stack with Next.js, native View Transitions, and Web Audio.",
-          proof: ["3D stack", "View Transitions", "Web Audio"],
-          icon: "/media/dotfn/macroblank.png",
-          url: "https://dotfn-macroblank.vercel.app",
-          caseUrl: "https://dotfn.dev/en/proyectos/dotfn-macroblank",
+          caseUrl: "https://dotfn.dev/en/projects/brewmenu",
         },
       ],
     },

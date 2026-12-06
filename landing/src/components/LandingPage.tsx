@@ -663,7 +663,7 @@ export function LandingPage() {
                 dotfn.dev
               </a>
               <a
-                href="https://dotfn.dev/cv"
+                href={locale === "es" ? "https://dotfn.dev/cv" : "https://dotfn.dev/en/cv"}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="l-footer__link"

@@ -33,6 +33,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
               <span className="l-creator-fullname">Nicolás Jiménez</span>
               <span className="l-creator-loc">{t.location}</span>
             </div>
+            <p className="l-creator-role">{t.role}</p>
             <p className="l-creator-bio">{t.bio}</p>
           </div>
         </div>
@@ -45,6 +46,15 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
             className="l-btn l-btn--soft"
           >
             <span>dotfn.dev</span>
+            <ArrowUpRight size={15} strokeWidth={2} aria-hidden="true" />
+          </a>
+          <a
+            href="https://www.linkedin.com/in/dotfn"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="l-btn l-btn--soft"
+          >
+            <span>LinkedIn</span>
             <ArrowUpRight size={15} strokeWidth={2} aria-hidden="true" />
           </a>
           <a
@@ -71,6 +81,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
       {/* Zero-reflow 100cqw expanding horizontal accordion (desktop) / smooth grid accordion (mobile) */}
       <div
         className="l-rc-deck"
+        style={{ ["--rc-siblings" as string]: Math.max(1, t.projects.length - 1) }}
         role="region"
         aria-label={t.projectsAria}
       >
