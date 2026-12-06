@@ -1,135 +1,100 @@
 ---
 name: dicta-landing-design
-description: Sistema de diseño de la landing page de marketing de dicta (`landing/`). Úsalo al crear o editar cualquier pantalla, sección o componente bajo `landing/`, al elegir colores, tipografía, espaciado, radios, profundidad 3D o animaciones en la web de marketing, y antes de dar por terminada cualquier vista. La skill de la app (`.claude/skills/dicta-design/SKILL.md`) gobierna el chrome nativo del producto; esta skill gobierna la web de marketing y prevalece sobre `dotfn-taste` cuando discrepan.
+description: Sistema de diseño de la landing page de marketing de dicta (`landing/`). Úsalo al crear o editar cualquier pantalla, sección o componente bajo `landing/`, al elegir colores, tipografía, espaciado, radios, profundidad 3D, transiciones o animaciones en la web de marketing, y antes de dar por terminada cualquier vista. La skill de la app (`.claude/skills/dicta-design/SKILL.md`) gobierna el chrome nativo del producto; esta skill gobierna la web de marketing y prevalece sobre `dotfn-taste` cuando discrepan.
 ---
 
 # dicta — diseño de la landing de marketing
 
-Fuente de los valores: `landing/src/app/globals.css` (tokens `--l-*` y `--hud-*`), `landing/src/components/SpatialStage.tsx`, `landing/src/components/LiveDictaWorkspace.tsx`, `landing/src/lib/webStt.ts` (`runonweb/stt`), capturas reales 2x de la app (`General` y `Modelos`, claro y oscuro, ES y EN) y [`.claude/skills/dicta-design/SKILL.md`](../../../.claude/skills/dicta-design/SKILL.md). Si este documento y `landing/` discrepan y el código es correcto, actualizar este documento en el mismo cambio.
+Fuente de los valores: captura real de referencia de `affectui.com` (`--dark-btn-*`, `--shadow-card`, `--shadow-pop`, `--ease-out`, `--rc-ease`, `@keyframes lp-rise`), identidad real del creador **Nicolás Jiménez (`dotfn`)** desde `dotfn.dev`, capturas reales 2x de la app de escritorio (`General` y `Modelos`, claro y oscuro, ES y EN) y [`.claude/skills/dicta-design/SKILL.md`](../../../.claude/skills/dicta-design/SKILL.md).
 
 ## 1. Superficies
 
-La web de marketing vive en `landing/` (Next.js App Router + TypeScript) y cubre una sola página bilingüe (**Español** e **English**):
+Una sola página bilingüe (**Español** e **English**) con lenguaje de galería arquitectónica blanca de alta precisión (inspirada en `affectui.com`) + profundidad 3D macOS Tahoe + ecosistema **dotfn**:
 
-1. **Barra superior mínima (`header`)**: fija con vidrio translúcido macOS Tahoe (`backdrop-filter: blur(20px) saturate(1.6)`), marca `dicta` con ícono real de la app a la izquierda, selector segmentado `ES` / `EN` y enlace `dotfn.dev` a la derecha.
-2. **Primer viewport (`Hero` + espacio vivo en 3D)**: domina la marca `dicta`, un titular conciso, una línea de soporte concreta, un grupo de CTA honesto y, a la derecha, el **espacio interactivo en 3D de `dicta`** (`LiveDictaWorkspace` dentro de `SpatialStage`):
-   - Nota editable de macOS en plano medio (`translateZ(24px)`) con controles reales de limpieza (`Sin limpieza` / `Suave` / `Media`) e indicador en reposo (`Barra mínima` / `Oculta`).
-   - Cápsula oscura del HUD flotando en primer plano (`translateZ(56px)`) con medidor acústico real de 9 barras.
-   - Tecla física 3D `fn / 🌐` (más atajo de teclado `⌥ Option`) conectada al micrófono real del navegador y a **`runonweb/stt`** (`onnx-community/whisper-tiny`, WebGPU/WASM multilingüe ES+EN) más limpieza instantánea ES/EN, junto a frases rápidas de un toque para sentir el flujo completo incluso sin permiso de micrófono.
-   - Nunca se etiqueta como "demo": el visitante simplemente usa `dicta` directo en la página.
-3. **App nativa en 3D (`#app`)**: explorador interactivo de la ventana real de macOS (`General` / `Modelos` × `Claro` / `Oscuro`, con capturas reales 2x en ES y EN) montado en `SpatialStage` con inclinación sutil ligada al scroll y brillo especular al pasar el cursor.
-4. **Local y privado (`#local`)**: lista agrupada estilo Ajustes del Sistema de macOS con hechos concretos (`whisper.cpp · Metal`, limpieza `GGUF in-app` sin Ollama, `fn · ⌘V` global, permisos de Micrófono y Accesibilidad).
-5. **Modelos locales (`#models`)**: catálogo tabular (`148 MB`, `488 MB` recomendado, `574 MB`, `GGUF` in-app, `.bin` propio) + nota transparente diferenciando `Whisper Tiny` vía `runonweb` en navegador frente a `whisper.cpp` nativo en Metal en macOS.
-6. **Acceso anticipado (`#access`)**: cierre honesto mientras no haya `.dmg` público firmado y notarizado (formulario cliente validado + `mailto:hola@dotfn.dev`) y pie mínimo atribuido a `dotfn.dev`.
+1. **Header translúcido (`64px`)**: marca `dicta` (ícono + wordmark) + sello discreto `por dotfn` con el logo SVG real de `dotfn` a la izquierda; navegación anclada (`App`, `Arquitectura`, `Modelos`, `Proyectos`) en el centro; selector `ES / EN` + botón oscuro maquinado `Acceso Mac` a la derecha.
+2. **Hero arquitectónico centrado + espacio vivo 3D (`#top`)**:
+   - Composición centrada (`max-width: 1080px`) con entrada escalonada `lp-rise` (blur `4px` → nítido + `translateY(10px → 0)`), flanqueada en escritorio por fragmentos sutiles y traslúcidos del producto en los márgenes que se disuelven hacia blanco.
+   - Sello interactivo de lanzamiento + H1 en peso `500` con tracking cerrado (`-0.035em`) + línea de soporte + par de botones (`machined dark primary` + `soft neutral secondary`).
+   - Directamente debajo, en el primer plano del hero: el **espacio interactivo 3D de `dicta`** (`LiveDictaWorkspace` dentro de `SpatialStage`), con nota editable, controles reales de limpieza y reposo, cápsula oscura del HUD en `translateZ(56px)`, tecla física 3D `fn / 🌐` y voz a texto real en el navegador con **`runonweb/stt`** (`onnx-community/whisper-tiny`, WebGPU/WASM). Nunca se etiqueta como "demo".
+3. **Grilla Bento interactiva (`#craft`)** (inspirada en la galería de tarjetas con `inset` de `affectui.com`):
+   - **Fila superior (2 tarjetas amplias)**:
+     - Izquierda: **Flujo Push-to-Talk vivo** (escena interactiva animada `fn` → waveform → `Metal ~200 ms` → `⌘V` pegado).
+     - Derecha: **Ecosistema orbital** (anillos concéntricos finos con el ícono de `dicta` al centro y nodos `ES`, `EN`, `Metal`, `GGUF`, `fn`, `⌘V` orbitando suavemente).
+   - **Fila inferior (3 tarjetas)**:
+     - **100 % en tu disco**: vista limpia del directorio `~/Library/Application Support/ai.dotfn.dicta/models/` con pesos reales en `tabular-nums`.
+     - **Controles reales de limpieza y atajo**: switches y selector interactivo que transforman una frase real dentro de la tarjeta al instante.
+     - **Claro y oscuro nativo**: interruptor interactivo en la esquina superior derecha que alterna con transición suave la vista interna entre modo claro y oscuro de macOS Tahoe.
+4. **App nativa en 3D (`#app`)**: explorador interactivo de capturas reales 2x (`General` / `Modelos` × `Claro` / `Oscuro`) montado en `SpatialStage` con inclinación ligada al scroll y brillo especular.
+5. **Modelos locales (`#models`)**: lista agrupada estilo Ajustes del Sistema de macOS con el catálogo real (`Base 148 MB`, `Small 488 MB` recomendado, `Large v3 Turbo 574 MB`, `GGUF in-app`, `.bin` propio) + nota técnica diferenciando `runonweb` en navegador frente a `whisper.cpp` nativo en Metal.
+6. **Creador y ecosistema dotfn (`#creator`)**:
+   - Encabezado con el **logo vectorial real de `dotfn`**, avatar y bio real de **Nicolás Jiménez (`dotfn`, Mar del Plata, Argentina)** + enlaces directos (`dotfn.dev`, GitHub, X, LinkedIn).
+   - **Acordeón horizontal expandible** (inspirado en las tarjetas `--rc-*` de `affectui.com` con curva `cubic-bezier(0.45, 0, 0.2, 1)`): muestra los productos reales ya publicados por Nicolás (`lumus-control`, `dotphin`, `brewmenu`, `BondiMDP`, `dotfn-macroblank`) con sus íconos reales, métricas/pruebas y enlaces directos a sus webs y casos de estudio.
+7. **CTA final luminoso (`#access`)**: tarjeta de acceso anticipado para macOS Apple Silicon con cintas suaves de luz azul hielo en movimiento sutil (inspiradas en `--lp-cta-*`, adaptadas a la paleta fría de macOS Tahoe), formulario validado + mail directo real `dotfn.contact@gmail.com`.
+8. **Footer arquitectónico multi-columna**: logo `dotfn` + firma de Nicolás Jiménez a la izquierda; columnas limpias de `dicta`, `Proyectos` y `Creador` a la derecha.
 
 ## 2. Gesto propio
 
-**Una sola idea visual con profundidad espacial**: superficies claras y luminosas de macOS Tahoe con relieve 3D real (`perspective: 1400px`, planos en `translateZ`, brillo especular sobre vidrio y sombras en capas) contrastadas por dos elementos oscuros táctiles del producto: la **cápsula flotante del HUD** y la **tecla física `fn`**.
-
-- La profundidad 3D se usa para dar presencia física a las superficies del producto (`LiveDictaWorkspace` y el visor nativo `#app`), no para girar tarjetas decorativas.
-- Todo el texto de producto se inserta y responde en vivo, reforzando la sensación de usar la aplicación real.
+**Precisión arquitectónica blanca (`affectui.com`) + relieve espacial macOS Tahoe + hardware oscuro táctil (`HUD` + botón maquinado + tecla `fn`)**.
+Las superficies base son blanco puro `#ffffff` y `#fafafa` con bordes casi imperceptibles (`rgba(10, 10, 10, 0.07)`), marcos anidados (`padding: 6px` + radio exterior `18px` → radio interior `12px`), y botones oscuros con bisel superior de luz (`--dark-btn-*`).
 
 ## 3. Color
 
-Todo color en `landing/` sale de tokens `--l-*` y `--hud-*` en `landing/src/app/globals.css`. Cero hex inline en componentes. Ratios medidos:
+Todo color sale de tokens en `landing/src/app/globals.css`. Ratios medidos para cumplir WCAG AA (`≥ 4.5:1` texto normal, `≥ 3:1` controles):
 
-| Rol | Token | Valor | Contraste medido | Uso |
-|:--|:--|:--|:--|:--|
-| Lienzo principal | `--l-bg` | `#ffffff` | — | Fondo base |
-| Lienzo atmosférico | `--l-canvas-tint` | `#f6f8fb` | — | Gradiente sutil macOS Tahoe del hero y visor |
-| Superficie agrupada | `--l-surface` | `#f5f5f7` | — | Paneles agrupados, toolbars, grupos |
-| Superficie secundaria | `--l-surface-alt` | `#ececef` | — | Fondo de controles segmentados |
-| Vidrio barra superior | `--l-glass` | `rgba(255, 255, 255, 0.84)` | — | Header translúcido |
-| Borde sutil | `--l-border` | `rgba(0, 0, 0, 0.1)` | — | Divisores `1 px` y marcos de grupo |
-| Borde de control | `--l-control-border` | `#76767c` | `4.54:1` en `#fff` · `4.16:1` en `#f5f5f7` | Inputs, textarea, botones secundarios (WCAG 1.4.11) |
-| Texto primario | `--l-text` | `#1d1d1f` | `16.83:1` sobre `--l-bg` | Titulares, cuerpo, controles |
-| Texto secundario | `--l-text-2` | `#55555a` | `7.41:1` sobre `--l-bg` · `6.81:1` sobre `--l-surface` | Subtítulos, descripciones, notas |
-| Acento relleno | `--l-accent-fill` / `-hover` | `#0066d6` / `#0054b3` | `5.42:1` / `6.70:1` con `#fff` | Botón primario, tecla `fn` activa, foco |
-| Acento texto | `--l-accent-text` | `#0058b8` | `6.80:1` sobre `--l-bg` | Enlaces y botón de precarga |
-| Tecla física 3D | `--l-key-bg` / `--l-key-ink` | `#1d1d1f` / `#f5f5f7` | `16.0:1` | Tecla `fn / 🌐` en reposo |
-| HUD oscuro | `--hud-bg` / `--hud-ink` | `rgba(20, 20, 22, 0.94)` / `#f5f5f7` | `16.90:1` | Cápsula flotante del producto |
-
-Sin gradientes violetas/índigo ni halos neón.
+| Rol | Token | Valor | Uso |
+|:--|:--|:--|:--|
+| Lienzo | `--l-bg` | `#ffffff` | Fondo general |
+| Superficie panel | `--l-panel` | `#fcfcfc` | Tarjetas bento exteriores |
+| Superficie preview | `--l-preview` | `#fafafa` | Lienzo interior anidado de cada tarjeta |
+| Superficie suave | `--l-surface` | `#f5f5f5` | Botones secundarios, segmentados, filas |
+| Borde fino | `--l-border` | `rgba(10, 10, 10, 0.08)` | Marcos de tarjetas y divisores |
+| Borde de control | `--l-control-border` | `#737378` | Inputs, textarea y controles con borde (WCAG 1.4.11 ≥ 4.5:1) |
+| Tinta primaria | `--l-text` | `#0a0a0a` | Titulares y texto principal (`19.7:1` en `#fff`) |
+| Tinta secundaria | `--l-text-2` | `#52525b` | Subtítulos y descripciones (`7.6:1` en `#fff`) |
+| Botón maquinado | `--dark-btn-top` / `--dark-btn-bottom` | `#323137` / `#201e25` | CTA primario, tecla `fn` y botones oscuros (`#fafafa`, `15.1:1`) |
+| Acento macOS | `--l-accent-fill` / `--l-accent-text` | `#0066d6` / `#0058b8` | Switches, foco, badges activos y enlaces (`5.42:1` / `6.80:1`) |
+| Éxito | `--l-green` / `--l-green-soft` | `#12633d` / `#edf6f0` | Confirmaciones y estado `Pegado` |
+| HUD oscuro | `--hud-bg` / `--hud-ink` | `rgba(20, 20, 22, 0.94)` / `#f5f5f7` | Cápsula flotante del producto (`16.9:1`) |
 
 ## 4. Tipografía y números
 
-- **Sans**: `-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif`.
-- **Mono** (`fn`, `⌘V`, `488 MB`, `210 ms`): `ui-monospace, "SF Mono", Menlo, monospace` con `font-variant-numeric: tabular-nums`.
-- **Escala web** (`minText: 14px` en toda la landing):
-  - `H1`: `clamp(2.125rem, 3.6vw, 3.125rem)`, peso `700`, `line-height: 1.06`, `letter-spacing: -0.032em`, `text-wrap: balance`.
-  - `H2`: `clamp(1.625rem, 2.5vw, 2.125rem)`, peso `700`, `line-height: 1.15`, `text-wrap: balance`.
-  - Cuerpo: `16–17 px`, `line-height: 1.55`, medida acotada a `46–66ch`.
-  - Controles, metadatos, tabla y HUD: `14–15 px`.
+- **Display y cuerpo**: `Inter` (self-hosted vía `next/font/google`) + `-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif`.
+- **Mono**: `ui-monospace, "SF Mono", Menlo, monospace` con `font-variant-numeric: tabular-nums`.
+- **Pesos clave** (tomados de `affectui.com`): `500` para `H1` y `H2` (más refinado que `700` pesado) con tracking `-0.035em` en `H1` y `-0.025em` en `H2`; `600` solo en etiquetas cortas, botones y nombres de marca.
+- **Mínimo `14px`** en todo texto visible (`dotfn-audit.json`).
 
 ## 5. Espacio, forma, profundidad
 
-- **Escala de espacio** (`landing/dotfn-audit.json`): `0, 2, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96` px.
-- **Contenedor**: `max-width: 1160px`, centrado mediante `flex` en las secciones padre (evitando `margin: auto` calculado fuera de escala).
-- **Jerarquía de planos Z en `SpatialStage`**:
-  - Fondo de escritorio: `translateZ(0px)`, radio `24px`, sombra de escenario `--l-stage-shadow`.
-  - Ventana interactiva de escritura: `translateZ(24px)`, radio `16px`, sombra de ventana `--l-window-shadow`.
-  - Cápsula oscura del HUD: `translateZ(56px)`, radio `999px`, sombra profunda `--hud-shadow`.
-  - Tecla física `fn`: relieve `4px` en reposo (`--l-key-shadow`) → `1px` al presionar (`translateY(3px)`).
+- **Escala de espacio** (`landing/dotfn-audit.json`): `0, 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96` px.
+- **Contenedor**: `max-width: 1080px`, centrado mediante `flex` en los contenedores padre (cero `margin: auto` fuera de escala).
+- **Anidamiento**: tarjeta `18px` con inset `6px` → preview interno `12px`. Sombras medidas: `--shadow-card` y `--shadow-pop` (`0 4px 42px rgba(0,0,0,0.06), 0 2px 6px rgba(0,0,0,0.05)`).
 
-## 6. Movimiento
+## 6. Movimiento y transiciones
 
-Movimientos intencionales, fluidos y acelerados por GPU (`transform` y `opacity`):
+Sistema de movimiento capturado de `affectui.com` + profundidad 3D de `dicta`:
 
-1. **Escenario 3D reactivo (`SpatialStage`)**: inclinación amortiguada con lerp (`0.12`) hasta `±4.5°` en el workspace del hero y `±3.5°` + asentamiento sutil ligado al scroll (`0–6°`) en el visor nativo, acompañada de reflejo especular radial que sigue al puntero.
-2. **Tecla física `fn`**: hundimiento táctil `translateY(3px)` en `110ms cubic-bezier(0.22, 1, 0.36, 1)` y transición de color a `--l-accent-fill` mientras graba.
-3. **HUD flotante y waveform**: entrada `180ms cubic-bezier(0.22, 1, 0.36, 1)`, 9 barras impulsadas por RMS real del micrófono (`55ms linear` en `scaleY`) o respiración suave en reposo, y barras de progreso/pulso en `loading` / `transcribing`.
-4. **Feedback de pegado**: borde acento breve (`220ms`) alrededor de la ventana de notas al insertar texto en el cursor.
+1. **Entrada `lp-rise` (`520ms cubic-bezier(0.22, 1, 0.36, 1)`)**: `opacity: 0; filter: blur(4px); transform: translateY(10px)` → nítido en hero (escalonado) y en secciones al entrar en viewport (`Reveal` via `IntersectionObserver`).
+2. **Interacción táctil (`180ms cubic-bezier(0.22, 1, 0.36, 1)`)**: botones presionan a `scale(0.97)`; tecla física `fn` se hunde `translateY(3px)`.
+3. **Escenario 3D reactivo (`SpatialStage`)**: tilt suavizado por lerp (`0.12`, máx `±4°`) + reflejo especular radial + planos `translateZ`.
+4. **Acordeón horizontal de proyectos (`420ms cubic-bezier(0.45, 0, 0.2, 1)`)**: expansión fluida de ancho (`flex-grow` / `grid-template-columns`) y fade de contenido al seleccionar cada proyecto de `dotfn`.
+5. **Escenas vivas bento**: órbita suave en tarjeta de ecosistema, waveform 60fps en HUD, cross-fade claro/oscuro y cintas luminosas suaves (`lp-cta-drift`) en el cierre.
+6. **`prefers-reduced-motion: reduce`**: desactiva todas las animaciones, transiciones, blur de entrada y transformaciones 3D (`animation: none !important; transition: none !important; transform: none !important; opacity: 1 !important; filter: none !important`).
 
-Bajo `@media (prefers-reduced-motion: reduce)`: toda animación, transición, inclinación 3D (`transform: none !important`) y reflejo especular se desactivan por completo.
+## 7. Navegación, Estados, Foco y Escritura
 
-## 7. Navegación
+- Header sticky limpio; en mobile `< 1024px` oculta los enlaces anclados del centro para mantener una sola fila despejada con áreas táctiles ≥ `44×44px`.
+- Foco visible `2px solid var(--l-accent-fill)` con `outline-offset: 2px`.
+- Voz de creador argentino directa y sobria en ES, English natural en EN. Nunca escribir la palabra "demo". Email real del creador: `dotfn.contact@gmail.com`.
 
-- Header fijo de `60px`, marca `dicta` a la izquierda, selector `ES / EN` y enlace `dotfn.dev` a la derecha. Sin menús hamburguesa ni desborde en `390px`.
+## 8. Rechazado de entrada
 
-## 8. Estados
+- Páginas planas con cajas grises genéricas o capturas inertes.
+- Titulares pesados `700` con mucho ruido visual en vez de `500` con tracking ajustado.
+- Etiquetar el espacio interactivo como "demo".
+- Inventar enlaces de descarga `.dmg` falsos o correos ficticios en vez de los canales reales de `dotfn`.
 
-- **Espacio interactivo (`LiveDictaWorkspace`)**:
-  - Inicial: cápsula oscura visible con waveform, nota editable lista y tecla `fn` lista para dictar.
-  - Descargando modelo (`runonweb/stt`): HUD en estado `loading` con barra de progreso real `0–100%` y botón de precarga sincronizado.
-  - Grabando: tecla hundida en azul, punto rojo + 9 barras moviéndose con el RMS real del micrófono.
-  - Transcribiendo / Limpiando / Pegado: texto parcial en vivo (`onPartial`), limpieza instantánea ES/EN, inserción directa en el cursor del `<textarea>`, barra discreta de comparación `Crudo:` y latencia en `tabular-nums`.
-  - Error (micrófono denegado, sin voz o sin red): estado de error nativo en el HUD con retorno automático a reposo.
-- **Visor nativo (`#app`)**: 4 combinaciones reales (`General` / `Modelos` × `Claro` / `Oscuro`) × 2 idiomas (`ES` / `EN`).
-- **Formulario de acceso (`#access`)**: reposo, error de validación, guardado local honesto + canal `mailto:`.
+## 9. Antes de dar algo por terminado
 
-## 9. Foco, teclado, puntero
-
-- Contorno visible `2px solid var(--l-accent-fill)` con `outline-offset: 2px`.
-- Atajo real `⌥ Option` (`Alt`) y soporte de `Space`/`Enter` sobre la tecla `fn` para dictar con teclado.
-- En viewports táctiles (`< 1024px`), todos los controles interactivos miden al menos `44×44px`.
-
-## 10. Escritura y tono (ES + EN)
-
-- Español rioplatense sobrio y directo (`Mantené`, `Dictá`, `Avisame`) + English equivalente de primera clase, sin cadenas mezcladas.
-- **Nunca escribir la palabra "demo"** en la interfaz: el producto se prueba directamente como parte natural de la página.
-- **Prohibido**: fórmulas cliché tipo *"No es X, es Y"*, promesas falsas de `.dmg` disponible o mencionar Ollama en el flujo del producto.
-
-## 11. Rechazado de entrada
-
-- **Páginas planas con capturas estáticas inertes**: la landing debe tener relieve 3D real, iluminación sobre vidrio y una experiencia viva donde el visitante sienta que ya está usando `dicta` (incluyendo voz a texto real en el navegador con `runonweb`).
-- **Gradientes violetas/índigo o estética SaaS oscura genérica**.
-- **Estética editorial crema + serif + terracota**.
-- **Tiras de métricas, filas de iconos en cajitas, cromo falso de navegador o badges flotantes sobre capturas**.
-- **Etiquetar el workspace vivo como "demo"**.
-
-## 12. Trampas conocidas
-
-- `runonweb` exporta fuentes TypeScript directas (`./src/stt/index.ts`): declarar `transpilePackages: ["runonweb"]` en `next.config.ts` y alias `onnxruntime-node: false` y `sharp: false` en webpack para que `next build` no intente empaquetar binarios nativos de Node en cliente.
-- Importar `runonweb/stt` siempre con `import("runonweb/stt")` dinámico dentro de eventos del cliente para no inflar el bundle inicial ni tocar `AudioContext` en SSR.
-- Centrar `.l-container` con `flex` en los padres en vez de `margin: auto` evita lecturas de espaciado fuera de escala en `dotfn-audit`.
-
-## 13. Todavía abierto
-
-- URL pública definitiva del `.dmg` firmado y notarizado cuando se publique el release.
-- Endpoint real de lista de espera (hoy persiste en `localStorage` como stub documentado + `mailto:hola@dotfn.dev`).
-
-## 14. Antes de dar algo por terminado
-
-1. `cd landing && pnpm typecheck && pnpm build` limpio y sin warnings.
-2. `dotfn-audit` Tier 2 contra el servidor de producción en `1440x900` y `390x844` (ES + EN): `0` fallos duros, contraste AA limpio, áreas táctiles ≥ `44px` en mobile, `0` desborde horizontal, `0` animaciones activas bajo `prefers-reduced-motion: reduce`.
-3. Inspeccionar capturas visuales reales (desktop + mobile) y verificar interactividad (frases rápidas, limpieza, switchers de vista/tema y carga de `runonweb/stt`).
+1. `cd landing && pnpm build && pnpm typecheck` limpio sin warnings.
+2. `dotfn-audit` Tier 2 en `1440×900` y `390×844` (ES + EN): `0` fallos duros, `0` bajo contraste, `0` targets pequeños, `0` animaciones activas bajo `prefers-reduced-motion: reduce`, `0` errores de consola/red.
+3. Inspección visual real de las capturas desktop y mobile.

@@ -55,4 +55,4 @@ node ~/.cursor/skills/dotfn-audit/scripts/audit.mjs \
 There is no signed and notarized public `.dmg` release yet, and `dotfn/dicta` is a private repository. Because of that:
 
 - The site does **not** expose a fake download URL.
-- The early-access form validates the email client-side and saves it locally in `localStorage` (`dicta-landing-waitlist`) as a stub, while clearly informing the visitor and offering a direct `mailto:hola@dotfn.dev` link until a real waitlist endpoint or public `.dmg` release URL is wired in.
+- The early-access form validates the email client-side and saves it locally in `localStorage` (`dicta-landing-waitlist`) as a stub, while clearly informing the visitor and offering a direct `mailto:dotfn.contact@gmail.com` link until a real waitlist endpoint or public `.dmg` release URL is wired in.
