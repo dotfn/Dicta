@@ -51,18 +51,20 @@ export function CraftBento({ locale }: CraftBentoProps) {
               ))}
             </div>
 
-            <div className="l-pipe-readout" key={activeStep}>
-              <div className="l-pipe-readout__head">
-                <span className="l-pipe-readout__title">
-                  {t.pipelineCard.steps[activeStep]!.title}
-                </span>
-                <span className="l-pipe-readout__metric">
-                  {t.pipelineCard.steps[activeStep]!.metric}
-                </span>
+            <div className="l-pipe-readout">
+              <div key={activeStep} className="l-pipe-readout__body l-fade-swap">
+                <div className="l-pipe-readout__head">
+                  <span className="l-pipe-readout__title">
+                    {t.pipelineCard.steps[activeStep]!.title}
+                  </span>
+                  <span className="l-pipe-readout__metric">
+                    {t.pipelineCard.steps[activeStep]!.metric}
+                  </span>
+                </div>
+                <p className="l-pipe-readout__detail">
+                  {t.pipelineCard.steps[activeStep]!.detail}
+                </p>
               </div>
-              <p className="l-pipe-readout__detail">
-                {t.pipelineCard.steps[activeStep]!.detail}
-              </p>
             </div>
           </div>
 
@@ -72,11 +74,12 @@ export function CraftBento({ locale }: CraftBentoProps) {
           </div>
         </article>
 
-        {/* Card 2: Concentric orbit ecosystem (inspired by AffectUI's orbit card) */}
+        {/* Card 2: Concentric orbit ecosystem */}
         <article className="l-bento-card">
           <div className="l-bento-card__preview l-bento-card__preview--orbit">
             <div className="l-orbit" aria-hidden="true">
               <span className="l-orbit__ring l-orbit__ring--outer" />
+              <span className="l-orbit__ring l-orbit__ring--arc" />
               <span className="l-orbit__ring l-orbit__ring--inner" />
 
               <div className="l-orbit__center">
@@ -107,7 +110,7 @@ export function CraftBento({ locale }: CraftBentoProps) {
 
       {/* Bottom 3-up row */}
       <div className="l-bento__row l-bento__row--three">
-        {/* Card 3: Local files on disk (zero cloud, no Ollama) */}
+        {/* Card 3: Local files on disk */}
         <article className="l-bento-card">
           <div className="l-bento-card__preview l-bento-card__preview--disk">
             <div className="l-disk-window">
@@ -138,7 +141,7 @@ export function CraftBento({ locale }: CraftBentoProps) {
           </div>
         </article>
 
-        {/* Card 4: Live interactive cleanup & macOS toggle (inspired by AffectUI's "Yours to change") */}
+        {/* Card 4: Live interactive cleanup & macOS toggle (fixed-height output prevents jitter) */}
         <article className="l-bento-card">
           <div className="l-bento-card__preview l-bento-card__preview--controls">
             <div className="l-mini-pref">
@@ -175,8 +178,10 @@ export function CraftBento({ locale }: CraftBentoProps) {
               </div>
 
               <div className="l-mini-pref__out" aria-live="polite">
-                <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
-                <span>{liveCleanedSample}</span>
+                <Sparkles size={14} strokeWidth={2} className="l-mini-pref__spark" aria-hidden="true" />
+                <span key={bentoCleanup} className="l-fade-swap">
+                  {liveCleanedSample}
+                </span>
               </div>
             </div>
           </div>
@@ -187,7 +192,7 @@ export function CraftBento({ locale }: CraftBentoProps) {
           </div>
         </article>
 
-        {/* Card 5: Native Light & Dark built-in toggle (inspired by AffectUI's theme card) */}
+        {/* Card 5: Native Light & Dark built-in toggle with sliding active thumb */}
         <article className="l-bento-card">
           <div
             className={`l-bento-card__preview l-bento-card__preview--theme ${cardDark ? "is-dark" : ""}`}
@@ -201,8 +206,13 @@ export function CraftBento({ locale }: CraftBentoProps) {
                 className="l-theme-toggle"
                 onClick={() => setCardDark((prev) => !prev)}
               >
-                <Sun size={14} strokeWidth={2} aria-hidden="true" />
-                <Moon size={14} strokeWidth={2} aria-hidden="true" />
+                <span className="l-theme-toggle__thumb" aria-hidden="true" />
+                <span className="l-theme-toggle__icon" aria-hidden="true">
+                  <Sun size={14} strokeWidth={2} />
+                </span>
+                <span className="l-theme-toggle__icon" aria-hidden="true">
+                  <Moon size={14} strokeWidth={2} />
+                </span>
               </button>
             </div>
 

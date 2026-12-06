@@ -32,6 +32,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
   const [audioLevel, setAudioLevel] = useState<number | null>(null);
   const [keyPressed, setKeyPressed] = useState(false);
   const [pastedFlash, setPastedFlash] = useState(false);
+  const [editorFocused, setEditorFocused] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const [partialText, setPartialText] = useState<string>("");
@@ -411,26 +412,46 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     }
   }, [modelProgress, phase, t]);
 
-  // Tactile keyboard shortcut: hold Option/Alt anywhere on the page to dictate!
+  // Tactile keyboard shortcut: hold Option/Alt (>180ms) to dictate without misfiring on Alt+key combos
   useEffect(() => {
+    let holdIntentTimer = 0;
+
+    const cancelIntent = () => {
+      if (holdIntentTimer) {
+        window.clearTimeout(holdIntentTimer);
+        holdIntentTimer = 0;
+      }
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Alt" || event.repeat) return;
-      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.key !== "Alt") {
+        cancelIntent();
+        return;
+      }
+      if (event.repeat || event.metaKey || event.ctrlKey || event.shiftKey) return;
       if (triggerMode === "hold") {
-        void startVoiceCapture();
+        cancelIntent();
+        holdIntentTimer = window.setTimeout(() => {
+          holdIntentTimer = 0;
+          void startVoiceCapture();
+        }, 180);
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key !== "Alt") return;
+      cancelIntent();
       if (triggerMode === "hold" && isRecordingRef.current) {
         void stopVoiceCapture();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", cancelIntent);
     return () => {
+      cancelIntent();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", cancelIntent);
     };
   }, [startVoiceCapture, stopVoiceCapture, triggerMode]);
 
@@ -494,7 +515,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
       className="l-ws-wrap"
       aria-label={t.regionAria}
     >
-      <SpatialStage className="l-ws-stage" maxTilt={4.5}>
+      <SpatialStage className="l-ws-stage" maxTilt={2.6} paused={editorFocused}>
         <div className="l-ws-backdrop">
           <div className="l-spatial__glare" aria-hidden="true" />
 
@@ -546,6 +567,8 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
                 ref={textareaRef}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
+                onFocus={() => setEditorFocused(true)}
+                onBlur={() => setEditorFocused(false)}
                 placeholder={t.docPlaceholder}
                 aria-label={t.docAria}
                 rows={4}

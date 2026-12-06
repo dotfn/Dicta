@@ -94,15 +94,6 @@ export function LandingPage() {
     setFormState("saved");
   };
 
-  const showcaseImage =
-    appView === "general"
-      ? appTheme === "dark"
-        ? `/media/app-general-${locale}-dark.png`
-        : `/media/app-general-${locale}.png`
-      : appTheme === "dark"
-        ? `/media/app-models-${locale}-dark.png`
-        : `/media/app-models-${locale}.png`;
-
   const dotfnHome = locale === "es" ? "https://dotfn.dev" : "https://dotfn.dev/en";
 
   return (
@@ -131,9 +122,10 @@ export function LandingPage() {
               target="_blank"
               rel="noopener noreferrer"
               className="l-by-dotfn"
+              aria-label="dotfn.dev"
+              title="dotfn.dev"
             >
-              <DotfnMark size={16} />
-              <span>{t.nav.byDotfn}</span>
+              <DotfnMark size={24} />
             </a>
           </div>
 
@@ -228,9 +220,8 @@ export function LandingPage() {
                 <span className="l-hero-pill__sep" aria-hidden="true">·</span>
                 <span>{t.hero.pillLead}</span>
                 <span className="l-hero-pill__sep l-hero-pill__sep--hide-sm" aria-hidden="true">·</span>
-                <span className="l-hero-pill__dotfn">
-                  <DotfnMark size={14} />
-                  <span>{t.hero.pillTail}</span>
+                <span className="l-hero-pill__dotfn" aria-label="dotfn">
+                  <DotfnMark size={20} />
                 </span>
               </a>
 
@@ -375,18 +366,50 @@ export function LandingPage() {
                     className={`l-showcase-frame ${appTheme === "dark" ? "is-dark" : ""}`}
                   >
                     <div className="l-spatial__glare" aria-hidden="true" />
-                    <img
-                      key={showcaseImage}
-                      src={showcaseImage}
-                      alt={
-                        appView === "general"
-                          ? t.showcase.altGeneral
-                          : t.showcase.altModels
-                      }
-                      width={1680}
-                      height={1048}
-                      className="l-window-frame__img l-fade-swap"
-                    />
+                    <div className="l-showcase-layers">
+                      {(
+                        [
+                          {
+                            view: "general" as const,
+                            theme: "light" as const,
+                            src: `/media/app-general-${locale}.png`,
+                            alt: t.showcase.altGeneral,
+                          },
+                          {
+                            view: "general" as const,
+                            theme: "dark" as const,
+                            src: `/media/app-general-${locale}-dark.png`,
+                            alt: t.showcase.altGeneral,
+                          },
+                          {
+                            view: "models" as const,
+                            theme: "light" as const,
+                            src: `/media/app-models-${locale}.png`,
+                            alt: t.showcase.altModels,
+                          },
+                          {
+                            view: "models" as const,
+                            theme: "dark" as const,
+                            src: `/media/app-models-${locale}-dark.png`,
+                            alt: t.showcase.altModels,
+                          },
+                        ]
+                      ).map((slide) => {
+                        const active =
+                          slide.view === appView && slide.theme === appTheme;
+                        return (
+                          <img
+                            key={`${slide.view}-${slide.theme}`}
+                            src={slide.src}
+                            alt={active ? slide.alt : ""}
+                            aria-hidden={!active || undefined}
+                            width={1680}
+                            height={1048}
+                            className={`l-showcase-layer ${active ? "is-active" : ""}`}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
                 </SpatialStage>
               </div>
@@ -587,9 +610,10 @@ export function LandingPage() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="l-footer__dotfn"
+                aria-label="dotfn.dev"
+                title="dotfn.dev"
               >
-                <DotfnMark size={18} />
-                <span>dotfn</span>
+                <DotfnMark size={26} />
               </a>
             </div>
             <p className="l-footer__tagline">{t.footer.tagline}</p>

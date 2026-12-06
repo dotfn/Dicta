@@ -7,20 +7,25 @@ interface SpatialStageProps {
   className?: string;
   maxTilt?: number;
   scrollTilt?: boolean;
+  paused?: boolean;
 }
 
 /**
  * 3D perspective stage with spring-damped cursor tilt, specular light sheen,
- * and optional scroll-linked elevation. Automatically flat under prefers-reduced-motion.
+ * and optional scroll-linked elevation. Eases cleanly to 0deg when paused (e.g. typing)
+ * and flattens completely under prefers-reduced-motion.
  */
 export function SpatialStage({
   children,
   className = "",
   maxTilt = 4.5,
   scrollTilt = false,
+  paused = false,
 }: SpatialStageProps) {
   const outerRef = useRef<HTMLDivElement>(null);
   const planeRef = useRef<HTMLDivElement>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   useEffect(() => {
     const outer = outerRef.current;
@@ -50,21 +55,22 @@ export function SpatialStage({
       const vh = window.innerHeight || 900;
       const centerRatio = (rect.top + rect.height * 0.5 - vh * 0.5) / vh;
       const clamped = Math.max(-1, Math.min(1, centerRatio));
-      // Subtle forward settle as the element enters from below
-      scrollTiltX = Math.max(0, clamped) * 6;
+      scrollTiltX = Math.max(0, clamped) * 5;
     };
 
     const tick = () => {
-      currentX += (targetX - currentX) * 0.12;
-      currentY += (targetY - currentY) * 0.12;
-      const rx = currentX + (isHovered ? 0 : scrollTiltX);
+      const effectiveTargetX = pausedRef.current ? 0 : targetX;
+      const effectiveTargetY = pausedRef.current ? 0 : targetY;
+      currentX += (effectiveTargetX - currentX) * 0.12;
+      currentY += (effectiveTargetY - currentY) * 0.12;
+      const rx = currentX + (isHovered || pausedRef.current ? 0 : scrollTiltX);
       const ry = currentY;
       plane.style.transform = `rotateX(${rx.toFixed(3)}deg) rotateY(${ry.toFixed(3)}deg)`;
 
       const stillMoving =
-        Math.abs(targetX - currentX) > 0.015 ||
-        Math.abs(targetY - currentY) > 0.015;
-      if (stillMoving || isHovered) {
+        Math.abs(effectiveTargetX - currentX) > 0.015 ||
+        Math.abs(effectiveTargetY - currentY) > 0.015;
+      if (stillMoving || (isHovered && !pausedRef.current)) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         rafId = 0;
@@ -79,6 +85,13 @@ export function SpatialStage({
 
     const onPointerMove = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
+      if (pausedRef.current) {
+        targetX = 0;
+        targetY = 0;
+        outer.style.setProperty("--glare-opacity", "0");
+        kick();
+        return;
+      }
       const rect = outer.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       const nx = (event.clientX - rect.left) / rect.width;
@@ -123,7 +136,7 @@ export function SpatialStage({
         window.removeEventListener("scroll", onScroll);
       }
     };
-  }, [maxTilt, scrollTilt]);
+  }, [maxTilt, scrollTilt, paused]);
 
   return (
     <div ref={outerRef} className={`l-spatial ${className}`}>

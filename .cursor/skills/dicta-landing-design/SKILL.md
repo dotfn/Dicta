@@ -92,6 +92,8 @@ Sistema de movimiento capturado de `affectui.com` + profundidad 3D de `dicta`:
 - Titulares pesados `700` con mucho ruido visual en vez de `500` con tracking ajustado.
 - Etiquetar el espacio interactivo como "demo".
 - Inventar enlaces de descarga `.dmg` falsos o correos ficticios en vez de los canales reales de `dotfn`.
+- **Repetir texto `"dotfn"` / `"por dotfn"` al lado de `DotfnMark` (`•fn`)**: el isotipo `•fn` ya se lee como la marca; duplicar la palabra genera ruido visual.
+- **Desmontar contenido al cambiar tarjetas expandibles o pestañas de distinta altura**: provoca reflow violento del texto y saltos de altura durante la animación. Usar `container-type: inline-size` con ancho fijo `var(--rc-open)` y altura bloqueada en acordeones horizontales, y `aspect-ratio` fijo con cross-fade en visores de capturas.
 
 ## 9. Antes de dar algo por terminado
 

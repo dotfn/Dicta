@@ -15,7 +15,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
 
   return (
     <div className="l-creator">
-      {/* Creator identity card with real dotfn logo & Nicolás Jiménez profile */}
+      {/* Creator identity card: single DotfnMark (no redundant "dotfn" text next to •fn) */}
       <div className="l-creator-head">
         <div className="l-creator-profile">
           <img
@@ -27,9 +27,8 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
           />
           <div className="l-creator-meta">
             <div className="l-creator-name-row">
-              <span className="l-creator-badge">
-                <DotfnMark size={18} />
-                <span>dotfn</span>
+              <span className="l-creator-badge" aria-label="dotfn">
+                <DotfnMark size={22} />
               </span>
               <span className="l-creator-fullname">Nicolás Jiménez</span>
               <span className="l-creator-loc">{t.location}</span>
@@ -69,7 +68,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
         </div>
       </div>
 
-      {/* AffectUI-inspired horizontal expanding project accordion (--rc-ease) */}
+      {/* Zero-reflow 100cqw expanding horizontal accordion (desktop) / smooth grid accordion (mobile) */}
       <div
         className="l-rc-deck"
         role="region"
@@ -82,7 +81,37 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
               key={project.id}
               className={`l-rc-card ${isOpen ? "is-open" : ""}`}
             >
-              {isOpen ? (
+              {/* Always-mounted collapsed spine button */}
+              <button
+                type="button"
+                className="l-rc-card__trigger"
+                onClick={() => setActiveId(project.id)}
+                aria-expanded={isOpen}
+                aria-hidden={isOpen || undefined}
+                tabIndex={isOpen ? -1 : 0}
+                aria-label={`${project.name} — ${project.category}`}
+              >
+                <ArrowUpRight
+                  size={16}
+                  strokeWidth={1.8}
+                  className="l-rc-card__arrow"
+                  aria-hidden="true"
+                />
+                <span className="l-rc-card__spine">{project.name}</span>
+                <img
+                  src={project.icon}
+                  alt=""
+                  width={32}
+                  height={32}
+                  className="l-rc-card__thumb"
+                />
+              </button>
+
+              {/* Always-mounted fixed-width expanded panel so text NEVER reflows mid-transition */}
+              <div
+                className="l-rc-card__body-wrap"
+                aria-hidden={!isOpen || undefined}
+              >
                 <div className="l-rc-card__expanded">
                   <div className="l-rc-card__top">
                     <div className="l-rc-card__id">
@@ -123,6 +152,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
                         href={project.url}
                         target="_blank"
                         rel="noopener noreferrer"
+                        tabIndex={isOpen ? 0 : -1}
                         className="l-btn l-btn--dark l-btn--compact"
                       >
                         <span>{t.visitLabel}</span>
@@ -132,6 +162,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
                         href={project.caseUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        tabIndex={isOpen ? 0 : -1}
                         className="l-btn l-btn--soft l-btn--compact"
                       >
                         <span>{t.caseLabel}</span>
@@ -140,30 +171,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
                     </div>
                   </div>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  className="l-rc-card__trigger"
-                  onClick={() => setActiveId(project.id)}
-                  aria-expanded={false}
-                  aria-label={`${project.name} — ${project.category}`}
-                >
-                  <ArrowUpRight
-                    size={16}
-                    strokeWidth={1.8}
-                    className="l-rc-card__arrow"
-                    aria-hidden="true"
-                  />
-                  <span className="l-rc-card__spine">{project.name}</span>
-                  <img
-                    src={project.icon}
-                    alt=""
-                    width={32}
-                    height={32}
-                    className="l-rc-card__thumb"
-                  />
-                </button>
-              )}
+              </div>
             </div>
           );
         })}
