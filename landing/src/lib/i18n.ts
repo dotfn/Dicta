@@ -53,8 +53,11 @@ export interface LandingCopy {
     loadingModel: (pct: number) => string;
     pastedMs: (ms: number) => string;
     micDenied: string;
+    micUnavailable: string;
     noSpeech: string;
     modelError: string;
+    modelDownloadHint: string;
+    transcribeError: string;
     modeAria: string;
     holdMode: string;
     toggleMode: string;
@@ -77,6 +80,7 @@ export interface LandingCopy {
     engineNoteIdle: string;
     engineNoteReady: (device: "webgpu" | "wasm") => string;
     preloadBtn: string;
+    retryLoadBtn: string;
     preloadingBtn: (pct: number) => string;
   };
   showcase: {
@@ -161,8 +165,12 @@ export const COPY: Record<Locale, LandingCopy> = {
       loadingModel: (pct) => `Cargando Whisper · ${pct}%`,
       pastedMs: (ms) => `Pegado · ${ms} ms`,
       micDenied: "Falta permiso de Micrófono",
+      micUnavailable: "No se encontró micrófono",
       noSpeech: "No se detectó voz",
-      modelError: "No se pudo cargar Whisper",
+      modelError: "No se pudo descargar Whisper",
+      modelDownloadHint:
+        "No se pudo descargar Whisper Tiny (red o CDN bloqueado). Reintentá para dictar con micrófono.",
+      transcribeError: "Error al transcribir el audio",
       modeAria: "Modo de activación",
       holdMode: "Mantener",
       toggleMode: "Alternar",
@@ -202,6 +210,7 @@ export const COPY: Record<Locale, LandingCopy> = {
       engineNoteReady: (device) =>
         `Whisper Tiny cargado en local (${device === "webgpu" ? "WebGPU" : "WASM"}) vía runonweb.`,
       preloadBtn: "Cargar Whisper ahora",
+      retryLoadBtn: "Reintentar descarga",
       preloadingBtn: (pct) => `Cargando ${pct}%`,
     },
     showcase: {
@@ -342,8 +351,12 @@ export const COPY: Record<Locale, LandingCopy> = {
       loadingModel: (pct) => `Loading Whisper · ${pct}%`,
       pastedMs: (ms) => `Pasted · ${ms} ms`,
       micDenied: "Microphone permission required",
+      micUnavailable: "No microphone found",
       noSpeech: "No speech detected",
-      modelError: "Could not load Whisper",
+      modelError: "Could not download Whisper",
+      modelDownloadHint:
+        "Whisper Tiny download failed (network or blocked CDN). Retry to dictate with your microphone.",
+      transcribeError: "Could not transcribe audio",
       modeAria: "Activation mode",
       holdMode: "Hold",
       toggleMode: "Toggle",
@@ -383,6 +396,7 @@ export const COPY: Record<Locale, LandingCopy> = {
       engineNoteReady: (device) =>
         `Whisper Tiny loaded locally (${device === "webgpu" ? "WebGPU" : "WASM"}) via runonweb.`,
       preloadBtn: "Load Whisper now",
+      retryLoadBtn: "Retry download",
       preloadingBtn: (pct) => `Loading ${pct}%`,
     },
     showcase: {

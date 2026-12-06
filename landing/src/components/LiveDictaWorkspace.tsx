@@ -6,7 +6,7 @@ import { HudCapsule, type HudLivePhase } from "@/components/HudCapsule";
 import { SpatialStage } from "@/components/SpatialStage";
 import { cleanTranscript, type CleanupLevel } from "@/lib/cleanup";
 import { COPY, type Locale, type QuickUtterance } from "@/lib/i18n";
-import { webWhisperEngine } from "@/lib/webStt";
+import { WebSttError, webWhisperEngine } from "@/lib/webStt";
 
 type TriggerMode = "hold" | "toggle";
 type IdleHudMode = "hidden" | "minimal_bar";
@@ -38,7 +38,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
   const [lastRaw, setLastRaw] = useState<string | null>(null);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
 
-  const [modelStatus, setModelStatus] = useState<"idle" | "loading" | "ready">("idle");
+  const [modelStatus, setModelStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [modelProgress, setModelProgress] = useState<number>(0);
   const [modelDevice, setModelDevice] = useState<"webgpu" | "wasm" | null>(null);
 
@@ -50,6 +50,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
   const meterRafRef = useRef<number>(0);
   const recordStartedAtRef = useRef<number>(0);
   const isRecordingRef = useRef<boolean>(false);
+  const captureCancelledRef = useRef<boolean>(false);
   const isBusyRef = useRef<boolean>(false);
   const resetTimerRef = useRef<number>(0);
   const scriptTimersRef = useRef<number[]>([]);
@@ -183,7 +184,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
       setPhase(idleMode === "hidden" ? "hidden" : "minimal_bar");
       setHudLabel(t.ready);
     } catch {
-      setModelStatus("idle");
+      setModelStatus("error");
       setPhase("error");
       setHudLabel(t.modelError);
       scheduleReturnToIdle(3200);
@@ -196,6 +197,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     setHasInteracted(true);
     setPartialText("");
     setKeyPressed(true);
+    captureCancelledRef.current = false;
 
     if (
       typeof navigator === "undefined" ||
@@ -204,18 +206,28 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     ) {
       setKeyPressed(false);
       setPhase("error");
-      setHudLabel(t.micDenied);
+      setHudLabel(t.micUnavailable);
       scheduleReturnToIdle(3200);
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (captureCancelledRef.current) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        setKeyPressed(false);
+        return;
+      }
       mediaStreamRef.current = stream;
 
       // Start model download quietly in background if not yet cached
       if (!webWhisperEngine.isLoaded) {
-        void webWhisperEngine.ensureLoaded().catch(() => {});
+        setModelStatus("loading");
+        void webWhisperEngine.ensureLoaded().catch(() => {
+          setModelStatus("error");
+        });
       }
 
       // Live RMS audio metering for the 9-bar HUD waveform
@@ -270,18 +282,24 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
       setHudLabel(t.listening);
       recorder.start(100);
       meterRafRef.current = window.requestAnimationFrame(updateMeter);
-    } catch {
+    } catch (err) {
       setKeyPressed(false);
       isRecordingRef.current = false;
       stopMeterAndStream();
       setPhase("error");
-      setHudLabel(t.micDenied);
+      const errName = err instanceof DOMException ? err.name : "";
+      setHudLabel(
+        errName === "NotFoundError" || errName === "DevicesNotFoundError"
+          ? t.micUnavailable
+          : t.micDenied,
+      );
       scheduleReturnToIdle(3200);
     }
-  }, [clearScheduled, scheduleReturnToIdle, stopMeterAndStream, t.listening, t.micDenied]);
+  }, [clearScheduled, scheduleReturnToIdle, stopMeterAndStream, t.listening, t.micDenied, t.micUnavailable]);
 
   const stopVoiceCapture = useCallback(async () => {
     if (!isRecordingRef.current) {
+      captureCancelledRef.current = true;
       setKeyPressed(false);
       return;
     }
@@ -319,9 +337,12 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     isBusyRef.current = true;
     try {
       if (!webWhisperEngine.isLoaded) {
+        setModelStatus("loading");
         setPhase("loading");
-        setHudLabel(t.loadingModel(modelProgress));
+        setHudLabel(t.loadingModel(Math.max(2, webWhisperEngine.progress)));
         await webWhisperEngine.ensureLoaded();
+        setModelStatus("ready");
+        setModelDevice(webWhisperEngine.device);
       }
 
       setPhase("transcribing");
@@ -358,11 +379,19 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
       setPhase("done");
       setHudLabel(t.pastedMs(elapsedMs));
       scheduleReturnToIdle(3200);
-    } catch {
+    } catch (err) {
       setPartialText("");
       setPhase("error");
-      setHudLabel(t.modelError);
-      scheduleReturnToIdle(3200);
+      const isDownloadError =
+        !webWhisperEngine.isLoaded ||
+        (err instanceof WebSttError && err.kind === "download");
+      if (isDownloadError) {
+        setModelStatus("error");
+        setHudLabel(t.modelError);
+      } else {
+        setHudLabel(t.transcribeError);
+      }
+      scheduleReturnToIdle(3600);
     } finally {
       isBusyRef.current = false;
     }
@@ -370,7 +399,6 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     cleanupLevel,
     insertAtCursor,
     locale,
-    modelProgress,
     scheduleReturnToIdle,
     stopMeterAndStream,
     t,
@@ -716,10 +744,15 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
         </div>
 
         <div className="l-ws-engine-row">
-          <p className="l-ws-engine-text">
+          <p
+            className={`l-ws-engine-text ${modelStatus === "error" ? "l-ws-engine-text--error" : ""}`}
+            role={modelStatus === "error" ? "alert" : undefined}
+          >
             {modelStatus === "ready" && modelDevice
               ? t.engineNoteReady(modelDevice)
-              : t.engineNoteIdle}
+              : modelStatus === "error"
+                ? t.modelDownloadHint
+                : t.engineNoteIdle}
           </p>
           {modelStatus !== "ready" && (
             <button
@@ -730,7 +763,9 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
             >
               {modelStatus === "loading"
                 ? t.preloadingBtn(modelProgress)
-                : t.preloadBtn}
+                : modelStatus === "error"
+                  ? t.retryLoadBtn
+                  : t.preloadBtn}
             </button>
           )}
         </div>

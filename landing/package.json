@@ -21,5 +21,11 @@
     "@types/react-dom": "^19.1.2",
     "playwright-core": "^1.52.0",
     "typescript": "^5.8.3"
-  }
+  },
+  "browserslist": [
+    "chrome >= 100",
+    "edge >= 100",
+    "firefox >= 100",
+    "safari >= 15.4"
+  ]
 }

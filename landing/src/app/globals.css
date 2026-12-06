@@ -803,6 +803,10 @@ textarea {
   max-width: 48ch;
 }
 
+.l-ws-engine-text--error {
+  color: var(--l-red);
+}
+
 .l-ws-preload-btn {
   display: inline-flex;
   align-items: center;
