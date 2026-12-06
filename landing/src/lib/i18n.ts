@@ -100,8 +100,9 @@ export interface LandingCopy {
     copied: string;
     clear: string;
     rawPrefix: string;
-    engineNoteIdle: string;
-    engineNoteReady: (device: "webgpu" | "wasm") => string;
+    engineNoteIdle: (modelLabel: string, sizeHint: string) => string;
+    engineNoteReady: (modelLabel: string, device: "webgpu" | "wasm") => string;
+    modelSelectAria: string;
     preloadBtn: string;
     preloadingBtn: (pct: number) => string;
   };
@@ -241,7 +242,7 @@ export const COPY: Record<Locale, LandingCopy> = {
       noSpeech: "No se detectó voz",
       modelError: "No se pudo cargar Whisper",
       transcribeError: "No se pudo transcribir el audio",
-      modelDownloadHint: "Primera vez: descarga ~75 MB y queda en caché.",
+      modelDownloadHint: "Primera vez: descarga el modelo elegido y queda en caché.",
       retryLoadBtn: "Reintentar carga",
       modeAria: "Modo de activación",
       holdMode: "Mantener",
@@ -277,11 +278,12 @@ export const COPY: Record<Locale, LandingCopy> = {
       copied: "Copiado",
       clear: "Vaciar",
       rawPrefix: "Crudo:",
-      engineNoteIdle:
-        "Voz a texto real en tu navegador con runonweb (Whisper Tiny · WebGPU/WASM).",
-      engineNoteReady: (device) =>
-        `Whisper Tiny cargado en local (${device === "webgpu" ? "WebGPU" : "WASM"}) vía runonweb.`,
-      preloadBtn: "Cargar Whisper ahora",
+      engineNoteIdle: (modelLabel, sizeHint) =>
+        `${modelLabel} (${sizeHint}) en tu navegador vía runonweb (WebGPU/WASM).`,
+      engineNoteReady: (modelLabel, device) =>
+        `${modelLabel} cargado en local (${device === "webgpu" ? "WebGPU" : "WASM"}) vía runonweb.`,
+      modelSelectAria: "Modelo Whisper en navegador",
+      preloadBtn: "Cargar modelo",
       preloadingBtn: (pct) => `Cargando ${pct}%`,
     },
     bento: {
@@ -405,7 +407,7 @@ export const COPY: Record<Locale, LandingCopy> = {
         },
       ],
       webEngineNote:
-        "En esta página corre Whisper Tiny en tu navegador con runonweb (WebGPU/WASM). En macOS, dicta corre whisper.cpp nativo en GPU Metal con modelos más precisos y menor latencia.",
+        "En esta página podés correr Whisper Base, Small o Large v3 Turbo directo en tu navegador vía runonweb (WebGPU/WASM). En macOS, dicta corre whisper.cpp nativo en GPU Metal con menor latencia.",
       footnote:
         "Los modelos se guardan en Application Support y corren 100 % offline en Apple Silicon.",
     },
@@ -556,7 +558,7 @@ export const COPY: Record<Locale, LandingCopy> = {
       noSpeech: "No speech detected",
       modelError: "Could not load Whisper",
       transcribeError: "Could not transcribe audio",
-      modelDownloadHint: "First run downloads ~75 MB and caches locally.",
+      modelDownloadHint: "First run downloads the selected model and caches it locally.",
       retryLoadBtn: "Retry loading",
       modeAria: "Activation mode",
       holdMode: "Hold",
@@ -592,11 +594,12 @@ export const COPY: Record<Locale, LandingCopy> = {
       copied: "Copied",
       clear: "Clear",
       rawPrefix: "Raw:",
-      engineNoteIdle:
-        "Live browser speech-to-text powered by runonweb (Whisper Tiny · WebGPU/WASM).",
-      engineNoteReady: (device) =>
-        `Whisper Tiny loaded locally (${device === "webgpu" ? "WebGPU" : "WASM"}) via runonweb.`,
-      preloadBtn: "Load Whisper now",
+      engineNoteIdle: (modelLabel, sizeHint) =>
+        `${modelLabel} (${sizeHint}) in your browser via runonweb (WebGPU/WASM).`,
+      engineNoteReady: (modelLabel, device) =>
+        `${modelLabel} loaded locally (${device === "webgpu" ? "WebGPU" : "WASM"}) via runonweb.`,
+      modelSelectAria: "Browser Whisper model",
+      preloadBtn: "Load model",
       preloadingBtn: (pct) => `Loading ${pct}%`,
     },
     bento: {
@@ -720,7 +723,7 @@ export const COPY: Record<Locale, LandingCopy> = {
         },
       ],
       webEngineNote:
-        "This page runs Whisper Tiny right in your browser with runonweb (WebGPU/WASM). On macOS, dicta runs native Metal whisper.cpp with larger models and lower latency.",
+        "This page runs Whisper Base, Small, or Large v3 Turbo right in your browser via runonweb (WebGPU/WASM). On macOS, dicta runs native Metal whisper.cpp with even lower latency.",
       footnote:
         "Models live in Application Support and run 100% offline on Apple Silicon.",
     },

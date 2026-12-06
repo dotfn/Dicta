@@ -8,7 +8,7 @@ It is intentionally isolated from the Tauri desktop app at the repository root s
 
 The hero embeds a 3D interactive `dicta` workspace where visitors can dictate directly into an editable note using their real microphone:
 
-- **STT engine**: [`runonweb`](https://runonweb.ai) (`runonweb/stt`, by midudev) running `onnx-community/whisper-tiny` (multilingual ES + EN) locally in the browser over **WebGPU** with automatic **WASM** fallback.
+- **STT engine**: [`runonweb`](https://runonweb.ai) (`runonweb/core`) + `@huggingface/transformers` running selectable multilingual Whisper models (`Base`, `Small` default, or `Large v3 Turbo`) locally in the browser over **WebGPU** (quantized `fp16`/`q4`/`q4f16`) with automatic **WASM** (`q8`/`q4`) fallback, fed by anti-aliased 16 kHz mono audio resampled via `OfflineAudioContext`.
 - **Lazy download & caching**: Model weights are fetched from Hugging Face on demand (when the visitor holds `fn` / `⌥ Option` or clicks *Load Whisper now*) and cached in browser storage afterwards.
 - **Live acoustic metering & cleanup**: Web Audio `AnalyserNode` drives the 9-bar waveform inside the floating dark HUD capsule in real time; `src/lib/cleanup.ts` mirrors `dicta`'s deterministic ES/EN filler & self-correction cleaner (`Off` / `Light` / `Medium`).
 

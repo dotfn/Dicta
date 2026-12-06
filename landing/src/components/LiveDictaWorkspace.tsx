@@ -6,7 +6,13 @@ import { HudCapsule, type HudLivePhase } from "@/components/HudCapsule";
 import { SpatialStage } from "@/components/SpatialStage";
 import { cleanTranscript, type CleanupLevel } from "@/lib/cleanup";
 import { COPY, type Locale, type QuickUtterance } from "@/lib/i18n";
-import { WebSttError, webWhisperEngine } from "@/lib/webStt";
+import {
+  DEFAULT_WEB_MODEL,
+  WEB_WHISPER_MODELS,
+  WebSttError,
+  webWhisperEngine,
+  type WebWhisperModelId,
+} from "@/lib/webStt";
 
 type TriggerMode = "hold" | "toggle";
 type IdleHudMode = "hidden" | "minimal_bar";
@@ -16,6 +22,7 @@ interface LiveDictaWorkspaceProps {
 }
 
 const CLEANUP_LEVELS: CleanupLevel[] = ["off", "light", "medium"];
+const WEB_MODEL_IDS: WebWhisperModelId[] = ["base", "small", "turbo"];
 
 export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
   const t = COPY[locale].workspace;
@@ -39,6 +46,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
   const [lastRaw, setLastRaw] = useState<string | null>(null);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
 
+  const [selectedModel, setSelectedModel] = useState<WebWhisperModelId>(DEFAULT_WEB_MODEL);
   const [modelStatus, setModelStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [modelProgress, setModelProgress] = useState<number>(0);
   const [modelDevice, setModelDevice] = useState<"webgpu" | "wasm" | null>(null);
@@ -75,6 +83,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
 
   useEffect(() => {
     const unsub = webWhisperEngine.subscribe((info) => {
+      if (info.modelId !== webWhisperEngine.modelId) return;
       if (info.status === "ready") {
         setModelStatus("ready");
         setModelProgress(100);
@@ -86,6 +95,21 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     });
     return unsub;
   }, []);
+
+  const handleModelChange = (nextModel: WebWhisperModelId) => {
+    if (nextModel === selectedModel || isRecordingRef.current || isBusyRef.current) return;
+    setSelectedModel(nextModel);
+    webWhisperEngine.setModel(nextModel);
+    if (webWhisperEngine.isLoaded) {
+      setModelStatus("ready");
+      setModelProgress(100);
+      setModelDevice(webWhisperEngine.device);
+    } else {
+      setModelStatus("idle");
+      setModelProgress(0);
+      setModelDevice(null);
+    }
+  };
 
   const clearScheduled = useCallback(() => {
     window.clearTimeout(resetTimerRef.current);
@@ -179,7 +203,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     setPhase("loading");
     setHudLabel(t.loadingModel(2));
     try {
-      await webWhisperEngine.ensureLoaded();
+      await webWhisperEngine.ensureLoaded(selectedModel);
       setModelStatus("ready");
       setModelDevice(webWhisperEngine.device);
       setPhase(idleMode === "hidden" ? "hidden" : "minimal_bar");
@@ -213,7 +237,14 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
       if (captureCancelledRef.current) {
         for (const track of stream.getTracks()) {
           track.stop();
@@ -226,7 +257,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
       // Start model download quietly in background if not yet cached
       if (!webWhisperEngine.isLoaded) {
         setModelStatus("loading");
-        void webWhisperEngine.ensureLoaded().catch(() => {
+        void webWhisperEngine.ensureLoaded(selectedModel).catch(() => {
           setModelStatus("error");
         });
       }
@@ -296,7 +327,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
       );
       scheduleReturnToIdle(3200);
     }
-  }, [clearScheduled, scheduleReturnToIdle, stopMeterAndStream, t.listening, t.micDenied, t.micUnavailable]);
+  }, [clearScheduled, scheduleReturnToIdle, selectedModel, stopMeterAndStream, t.listening, t.micDenied, t.micUnavailable]);
 
   const stopVoiceCapture = useCallback(async () => {
     if (!isRecordingRef.current) {
@@ -341,7 +372,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
         setModelStatus("loading");
         setPhase("loading");
         setHudLabel(t.loadingModel(Math.max(2, webWhisperEngine.progress)));
-        await webWhisperEngine.ensureLoaded();
+        await webWhisperEngine.ensureLoaded(selectedModel);
         setModelStatus("ready");
         setModelDevice(webWhisperEngine.device);
       }
@@ -353,6 +384,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
         blob,
         {
           language: locale,
+          modelId: selectedModel,
           onPartial: (partial) => setPartialText(partial),
         },
       );
@@ -401,6 +433,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     insertAtCursor,
     locale,
     scheduleReturnToIdle,
+    selectedModel,
     stopMeterAndStream,
     t,
   ]);
@@ -767,16 +800,42 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
         </div>
 
         <div className="l-ws-engine-row">
-          <p
-            className={`l-ws-engine-text ${modelStatus === "error" ? "l-ws-engine-text--error" : ""}`}
-            role={modelStatus === "error" ? "alert" : undefined}
-          >
-            {modelStatus === "ready" && modelDevice
-              ? t.engineNoteReady(modelDevice)
-              : modelStatus === "error"
-                ? t.modelDownloadHint
-                : t.engineNoteIdle}
-          </p>
+          <div className="l-ws-engine-meta">
+            <div
+              className="l-ws-seg"
+              role="group"
+              aria-label={t.modelSelectAria}
+            >
+              {WEB_MODEL_IDS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={selectedModel === id}
+                  disabled={modelStatus === "loading"}
+                  className="l-ws-seg__btn"
+                  onClick={() => handleModelChange(id)}
+                >
+                  {id === "base" ? "Base" : id === "small" ? "Small" : "Turbo"}
+                </button>
+              ))}
+            </div>
+
+            <p
+              className={`l-ws-engine-text ${modelStatus === "error" ? "l-ws-engine-text--error" : ""}`}
+              role={modelStatus === "error" ? "alert" : undefined}
+            >
+              {modelStatus === "ready" && modelDevice
+                ? t.engineNoteReady(WEB_WHISPER_MODELS[selectedModel].label, modelDevice)
+                : modelStatus === "error"
+                  ? t.modelError
+                  : modelStatus === "loading"
+                    ? t.modelDownloadHint
+                    : t.engineNoteIdle(
+                        WEB_WHISPER_MODELS[selectedModel].label,
+                        WEB_WHISPER_MODELS[selectedModel].sizeHint,
+                      )}
+            </p>
+          </div>
           {modelStatus !== "ready" && (
             <button
               type="button"

@@ -12,6 +12,7 @@ const nextConfig: NextConfig = {
       config.resolve.alias = {
         ...config.resolve.alias,
         "runonweb/stt": false,
+        "runonweb/core": false,
         "@huggingface/transformers": false,
         "onnxruntime-node": false,
         sharp: false,

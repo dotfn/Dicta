@@ -1014,10 +1014,23 @@ textarea {
   padding-top: var(--sp-4);
 }
 
+.l-ws-engine-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-12);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .l-ws-engine-text {
   font-size: 14px;
   color: var(--l-text-2);
-  max-width: 56ch;
+  max-width: 52ch;
+}
+
+.l-ws-engine-text--error {
+  color: var(--l-red);
 }
 
 .l-ws-preload-btn {

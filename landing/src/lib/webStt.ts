@@ -1,8 +1,40 @@
 "use client";
 
-import type { ProgressInfo, SpeechToText } from "runonweb/stt";
+import type { ProgressInfo } from "runonweb/core";
 
-export const WEB_WHISPER_MODEL = "onnx-community/whisper-tiny";
+export type WebWhisperModelId = "base" | "small" | "turbo";
+
+export interface WebWhisperModelSpec {
+  id: WebWhisperModelId;
+  repo: string;
+  label: string;
+  sizeHint: string;
+}
+
+export const WEB_WHISPER_MODELS: Record<WebWhisperModelId, WebWhisperModelSpec> = {
+  base: {
+    id: "base",
+    repo: "onnx-community/whisper-base",
+    label: "Whisper Base",
+    sizeHint: "~145 MB",
+  },
+  small: {
+    id: "small",
+    repo: "onnx-community/whisper-small",
+    label: "Whisper Small",
+    sizeHint: "~250–400 MB",
+  },
+  turbo: {
+    id: "turbo",
+    repo: "onnx-community/whisper-large-v3-turbo",
+    label: "Large v3 Turbo",
+    sizeHint: "~560 MB",
+  },
+};
+
+export const DEFAULT_WEB_MODEL: WebWhisperModelId = "small";
+
+const TARGET_SAMPLE_RATE = 16_000;
 
 export type WebSttErrorKind = "download" | "transcribe";
 
@@ -17,28 +49,141 @@ export class WebSttError extends Error {
 }
 
 export interface WebSttProgress {
+  modelId: WebWhisperModelId;
   status: string;
   progress: number;
   file?: string;
 }
 
+type RawChunk = { text: string; timestamp: [number, number | null] };
+type RawResult = { text: string; chunks?: RawChunk[] };
+
+type ASRPipeline = {
+  (audio: Float32Array, options?: Record<string, unknown>): Promise<RawResult | RawResult[]>;
+  tokenizer?: unknown;
+  dispose?: () => Promise<void>;
+};
+
+/**
+ * Decode recorded audio and resample cleanly to 16 kHz mono using OfflineAudioContext
+ * (browser native polyphase anti-aliasing resampler instead of linear interpolation),
+ * then trim dead silence and gently normalize soft speech peaks.
+ */
+async function decodeAndPreparePcm16k(blob: Blob): Promise<Float32Array> {
+  const arrayBuffer = await blob.arrayBuffer();
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+
+  const decodeCtx = new AudioCtx();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+  } finally {
+    await decodeCtx.close().catch(() => {});
+  }
+
+  // High-quality anti-aliased resampling + mono downmix via OfflineAudioContext
+  const targetLength = Math.max(1, Math.ceil(decoded.duration * TARGET_SAMPLE_RATE));
+  const offline = new OfflineAudioContext(1, targetLength, TARGET_SAMPLE_RATE);
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start(0);
+  const rendered = await offline.startRendering();
+  const pcm = rendered.getChannelData(0);
+
+  // Trim leading/trailing near-silence while keeping 180 ms natural padding
+  const threshold = 0.008;
+  const padSamples = Math.round(TARGET_SAMPLE_RATE * 0.18);
+  let first = 0;
+  let last = pcm.length - 1;
+  while (first < pcm.length && Math.abs(pcm[first]!) < threshold) first++;
+  while (last > first && Math.abs(pcm[last]!) < threshold) last--;
+
+  const start = first < last ? Math.max(0, first - padSamples) : 0;
+  const end = first < last ? Math.min(pcm.length, last + padSamples) : pcm.length;
+  const trimmed = pcm.slice(start, end);
+
+  // Gently normalize soft microphone captures to ~-1.5 dBFS without clipping
+  let peak = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const a = Math.abs(trimmed[i]!);
+    if (a > peak) peak = a;
+  }
+  if (peak > 0.01 && peak < 0.72) {
+    const gain = Math.min(4.5, 0.84 / peak);
+    for (let i = 0; i < trimmed.length; i++) {
+      trimmed[i] = Math.max(-1, Math.min(1, trimmed[i]! * gain));
+    }
+  }
+
+  return trimmed;
+}
+
+function selectDtype(
+  modelId: WebWhisperModelId,
+  device: "webgpu" | "wasm",
+  hasF16: boolean,
+): string | Record<string, string> {
+  if (device === "wasm") {
+    return modelId === "turbo" ? "q4" : "q8";
+  }
+  // WebGPU: keep encoder high precision (fp16) for crisp Spanish phonemes while quantizing decoder
+  if (modelId === "base") {
+    return hasF16 ? "fp16" : "q4";
+  }
+  if (modelId === "small") {
+    return hasF16
+      ? { encoder_model: "fp16", decoder_model_merged: "q4" }
+      : { encoder_model: "q4", decoder_model_merged: "q4" };
+  }
+  // Large v3 Turbo
+  return hasF16
+    ? { encoder_model: "q4f16", decoder_model_merged: "q4f16" }
+    : { encoder_model: "q4", decoder_model_merged: "q4" };
+}
+
 class BrowserWhisperEngine {
-  private instance: SpeechToText | null = null;
-  private loadingPromise: Promise<SpeechToText> | null = null;
+  private activeModelId: WebWhisperModelId = DEFAULT_WEB_MODEL;
+  private loadedModelId: WebWhisperModelId | null = null;
+  private pipe: ASRPipeline | null = null;
+  private loadingPromise: Promise<ASRPipeline> | null = null;
   private resolvedDevice: "webgpu" | "wasm" | null = null;
   private listeners = new Set<(info: WebSttProgress) => void>();
   private lastProgress = 0;
 
+  get modelId(): WebWhisperModelId {
+    return this.activeModelId;
+  }
+
   get isLoaded(): boolean {
-    return this.instance !== null && this.resolvedDevice !== null;
+    return (
+      this.pipe !== null &&
+      this.resolvedDevice !== null &&
+      this.loadedModelId === this.activeModelId
+    );
   }
 
   get device(): "webgpu" | "wasm" | null {
-    return this.resolvedDevice;
+    return this.isLoaded ? this.resolvedDevice : null;
   }
 
   get progress(): number {
     return this.lastProgress;
+  }
+
+  setModel(nextId: WebWhisperModelId): void {
+    if (nextId === this.activeModelId) return;
+    this.activeModelId = nextId;
+    if (this.loadedModelId !== nextId) {
+      const oldPipe = this.pipe;
+      this.pipe = null;
+      this.loadedModelId = null;
+      this.resolvedDevice = null;
+      this.lastProgress = 0;
+      void oldPipe?.dispose?.().catch(() => {});
+    }
   }
 
   subscribe(listener: (info: WebSttProgress) => void): () => void {
@@ -55,7 +200,7 @@ class BrowserWhisperEngine {
     }
   }
 
-  private createProgressTracker() {
+  private createProgressTracker(modelId: WebWhisperModelId) {
     const onnxFiles = new Map<string, { loaded: number; total: number }>();
     const metaFiles = new Map<string, { loaded: number; total: number }>();
     let finished = false;
@@ -66,9 +211,8 @@ class BrowserWhisperEngine {
       if (info.status === "transcribing") return;
 
       if (info.status === "ready") {
-        // Wait until ensureLoaded() sets resolvedDevice before emitting final "ready"
         highest = Math.max(highest, 99);
-        this.emit({ status: "downloading", progress: highest, file: info.file });
+        this.emit({ modelId, status: "downloading", progress: highest, file: info.file });
         return;
       }
 
@@ -94,9 +238,13 @@ class BrowserWhisperEngine {
         }
         if (total > 0) {
           const pct = Math.min(99, 8 + Math.round((loaded / total) * 91));
-          // Allow recalculation if a second ONNX file just registered, but keep smooth progress
           highest = onnxFiles.size === 1 ? Math.max(highest, pct) : pct;
-          this.emit({ status: "downloading", progress: Math.max(8, highest), file: info.file });
+          this.emit({
+            modelId,
+            status: "downloading",
+            progress: Math.max(8, highest),
+            file: info.file,
+          });
           return;
         }
       }
@@ -111,13 +259,13 @@ class BrowserWhisperEngine {
         if (total > 0) {
           const pct = Math.max(highest, Math.min(8, 2 + Math.round((loaded / total) * 6)));
           highest = pct;
-          this.emit({ status: "downloading", progress: pct, file: info.file });
+          this.emit({ modelId, status: "downloading", progress: pct, file: info.file });
           return;
         }
       }
 
       if (info.status === "loading" || info.status === "initiate" || info.status === "download") {
-        this.emit({ status: "loading", progress: highest, file: info.file });
+        this.emit({ modelId, status: "loading", progress: highest, file: info.file });
       }
     };
 
@@ -129,62 +277,96 @@ class BrowserWhisperEngine {
     };
   }
 
-  private async loadWithDevice(
-    SpeechToTextCtor: typeof SpeechToText,
-    device: "auto" | "wasm",
-    onProgress: (info: ProgressInfo) => void,
-  ): Promise<SpeechToText> {
-    const stt = new SpeechToTextCtor({
-      model: WEB_WHISPER_MODEL,
-      device,
-      onProgress,
-    });
-    await stt.load();
-    return stt;
-  }
-
-  async ensureLoaded(): Promise<SpeechToText> {
-    if (this.instance && this.resolvedDevice) {
-      return this.instance;
+  async ensureLoaded(targetModelId?: WebWhisperModelId): Promise<ASRPipeline> {
+    if (targetModelId) {
+      this.setModel(targetModelId);
+    }
+    const modelId = this.activeModelId;
+    if (this.pipe && this.resolvedDevice && this.loadedModelId === modelId) {
+      return this.pipe;
     }
     if (this.loadingPromise) {
       return this.loadingPromise;
     }
 
+    const spec = WEB_WHISPER_MODELS[modelId];
+
     this.loadingPromise = (async () => {
-      const { onProgress, markFinished } = this.createProgressTracker();
-      this.emit({ status: "loading", progress: 2 });
+      const { onProgress, markFinished } = this.createProgressTracker(modelId);
+      this.emit({ modelId, status: "loading", progress: 2 });
 
-      const { SpeechToText: SpeechToTextCtor } = await import("runonweb/stt");
-      let stt: SpeechToText;
+      const [core, transformers] = await Promise.all([
+        import("runonweb/core"),
+        import("@huggingface/transformers"),
+      ]);
 
-      try {
-        stt = await this.loadWithDevice(SpeechToTextCtor, "auto", onProgress);
-      } catch (autoErr) {
-        console.warn("[dicta/webStt] Auto device load failed, retrying with WASM:", autoErr);
+      const { resolveDevice, supportsShaderF16, toProgressInfo } = core;
+      const { pipeline, env } = transformers;
+
+      const wasm = env.backends?.onnx?.wasm;
+      if (wasm && !globalThis.crossOriginIsolated) {
+        wasm.numThreads = 1;
+      }
+      env.allowLocalModels = false;
+      env.allowRemoteModels = true;
+
+      const preferredDevice = await resolveDevice("auto");
+      const hasF16 = preferredDevice === "webgpu" ? await supportsShaderF16() : false;
+
+      const attempts: Array<{ device: "webgpu" | "wasm"; dtype: string | Record<string, string> }> =
+        preferredDevice === "webgpu"
+          ? [
+              { device: "webgpu", dtype: selectDtype(modelId, "webgpu", hasF16) },
+              { device: "wasm", dtype: selectDtype(modelId, "wasm", false) },
+            ]
+          : [{ device: "wasm", dtype: selectDtype(modelId, "wasm", false) }];
+
+      let loadedPipe: ASRPipeline | null = null;
+      let usedDevice: "webgpu" | "wasm" = "wasm";
+      let lastErr: unknown;
+
+      for (const attempt of attempts) {
         try {
-          stt = await this.loadWithDevice(SpeechToTextCtor, "wasm", onProgress);
-        } catch (wasmErr) {
-          console.error("[dicta/webStt] Whisper model download/load failed:", wasmErr);
-          const message =
-            wasmErr instanceof Error && wasmErr.message
-              ? wasmErr.message
-              : "Failed to download or initialize Whisper";
-          throw new WebSttError("download", message, { cause: wasmErr });
+          const p = await pipeline("automatic-speech-recognition" as never, spec.repo, {
+            device: attempt.device as never,
+            dtype: attempt.dtype as never,
+            progress_callback: (data: Record<string, unknown>) => {
+              onProgress(toProgressInfo(data));
+            },
+          });
+          loadedPipe = p as unknown as ASRPipeline;
+          usedDevice = attempt.device;
+          break;
+        } catch (err) {
+          lastErr = err;
+          console.warn(
+            `[dicta/webStt] Failed loading ${spec.repo} on ${attempt.device}, trying fallback:`,
+            err,
+          );
         }
       }
 
+      if (!loadedPipe) {
+        const message =
+          lastErr instanceof Error && lastErr.message
+            ? lastErr.message
+            : "Failed to download or initialize Whisper";
+        throw new WebSttError("download", message, { cause: lastErr });
+      }
+
       markFinished();
-      this.instance = stt;
-      this.resolvedDevice = stt.device ?? "wasm";
-      this.emit({ status: "ready", progress: 100 });
-      return stt;
+      this.pipe = loadedPipe;
+      this.loadedModelId = modelId;
+      this.resolvedDevice = usedDevice;
+      this.emit({ modelId, status: "ready", progress: 100 });
+      return loadedPipe;
     })();
 
     try {
       return await this.loadingPromise;
     } catch (err) {
-      this.instance = null;
+      this.pipe = null;
+      this.loadedModelId = null;
       this.resolvedDevice = null;
       this.lastProgress = 0;
       throw err;
@@ -197,22 +379,58 @@ class BrowserWhisperEngine {
     blob: Blob,
     options: {
       language?: "es" | "en";
+      modelId?: WebWhisperModelId;
       onPartial?: (partial: string) => void;
     } = {},
   ): Promise<{ text: string; device: "webgpu" | "wasm"; elapsedMs: number }> {
-    const stt = await this.ensureLoaded();
+    const pipe = await this.ensureLoaded(options.modelId);
     const started = performance.now();
 
     try {
-      const result = await stt.transcribe(blob, {
-        language: options.language,
+      const pcm16k = await decodeAndPreparePcm16k(blob);
+      const langName = options.language === "en" ? "english" : "spanish";
+
+      let streamed = "";
+      let streamer: unknown;
+      if (options.onPartial && pipe.tokenizer) {
+        const { WhisperTextStreamer } = await import("@huggingface/transformers");
+        let acc = "";
+        streamer = new WhisperTextStreamer(pipe.tokenizer as never, {
+          skip_prompt: true,
+          skip_special_tokens: true,
+          callback_function: (piece: string) => {
+            acc += piece;
+            const next = acc.replace(/\s+/g, " ").trim();
+            if (next) {
+              streamed = next;
+              options.onPartial?.(next);
+            }
+          },
+        });
+      }
+
+      const raw = await pipe(pcm16k, {
+        language: langName,
         task: "transcribe",
-        onPartial: options.onPartial,
+        chunk_length_s: 30,
+        stride_length_s: 5,
+        return_timestamps: false,
+        force_full_sequences: false,
+        ...(streamer ? { streamer } : {}),
       });
+
+      const items = Array.isArray(raw) ? raw : [raw];
+      const finalText =
+        items
+          .map((item) => item.text ?? "")
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim() || streamed;
+
       const elapsedMs = Math.max(1, Math.round(performance.now() - started));
       return {
-        text: result.text.trim(),
-        device: stt.device ?? this.resolvedDevice ?? "wasm",
+        text: finalText,
+        device: this.resolvedDevice ?? "wasm",
         elapsedMs,
       };
     } catch (err) {
