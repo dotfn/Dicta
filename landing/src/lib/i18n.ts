@@ -448,8 +448,8 @@ export const COPY: Record<Locale, LandingCopy> = {
       intro:
         "dicta comparte lenguaje visual, criterio local-first y herramientas nativas con las otras apps de escritorio que diseñé y publiqué.",
       location: "Mar del Plata, Argentina",
-      role: "Full Stack Engineer · Mentalidad Forward Deployed",
-      bio: "Diseño, programo y llevo productos digitales a producción de punta a punta, combinando diseño multimedial, ingeniería de software e IA sin handoff ni agencias en el medio. Cofundé BondiMDP (22,9k usuarios orgánicos en 90 días y premio ATiCMA 2026) y armo herramientas nativas para macOS y escritorio pensadas para problemas reales.",
+      role: "Full Stack Engineer · Diseño, código e IA",
+      bio: "Llevo productos de la idea a producción sin intermediarios —como BondiMDP (22,9k usuarios en 90 días) y mis apps nativas para macOS. ¿Tenés un producto para sacar a la calle? Escribime.",
       projectsAria: "Otras apps de escritorio construidas por Nicolás Jiménez (dotfn)",
       visitLabel: "Abrir sitio",
       caseLabel: "Ver caso",
@@ -759,8 +759,8 @@ export const COPY: Record<Locale, LandingCopy> = {
       intro:
         "dicta shares its design language, local-first mindset, and native macOS craft with the other desktop apps I've designed and shipped.",
       location: "Mar del Plata, Argentina",
-      role: "Full Stack Engineer · Forward Deployed mindset",
-      bio: "I design, build, and ship digital products end to end—combining multimedia design, software engineering, and AI with zero handoff or agency layers. Alongside co-founding BondiMDP (22.9k organic users in 90 days, ATiCMA 2026 winner), I build local-first macOS and desktop tools for real everyday problems.",
+      role: "Full Stack Engineer · Design, code & AI",
+      bio: "I take products from idea to production with zero middlemen—from BondiMDP (22.9k users in 90 days) to native macOS tools. Have a product you want shipped right? Let's talk.",
       projectsAria: "Other desktop apps shipped by Nicolás Jiménez (dotfn)",
       visitLabel: "Open site",
       caseLabel: "Case study",
