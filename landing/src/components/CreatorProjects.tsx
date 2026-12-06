@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, FileText, Globe } from "lucide-react";
+import { GithubIcon, LinkedInIcon, XIcon } from "@/components/BrandIcons";
 import { DotfnMark } from "@/components/DotfnMark";
 import { COPY, type Locale } from "@/lib/i18n";
 
@@ -45,8 +46,9 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
             rel="noopener noreferrer"
             className="l-btn l-btn--soft"
           >
+            <Globe size={15} strokeWidth={2} aria-hidden="true" />
             <span>dotfn.dev</span>
-            <ArrowUpRight size={15} strokeWidth={2} aria-hidden="true" />
+            <ArrowUpRight size={14} strokeWidth={2} className="l-ext-arrow" aria-hidden="true" />
           </a>
           <a
             href="https://www.linkedin.com/in/dotfn"
@@ -54,8 +56,9 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
             rel="noopener noreferrer"
             className="l-btn l-btn--soft"
           >
+            <LinkedInIcon size={14} />
             <span>LinkedIn</span>
-            <ArrowUpRight size={15} strokeWidth={2} aria-hidden="true" />
+            <ArrowUpRight size={14} strokeWidth={2} className="l-ext-arrow" aria-hidden="true" />
           </a>
           <a
             href="https://github.com/dotfn"
@@ -63,8 +66,9 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
             rel="noopener noreferrer"
             className="l-btn l-btn--soft"
           >
+            <GithubIcon size={15} />
             <span>GitHub</span>
-            <ArrowUpRight size={15} strokeWidth={2} aria-hidden="true" />
+            <ArrowUpRight size={14} strokeWidth={2} className="l-ext-arrow" aria-hidden="true" />
           </a>
           <a
             href="https://x.com/dotfn_"
@@ -72,8 +76,9 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
             rel="noopener noreferrer"
             className="l-btn l-btn--soft"
           >
+            <XIcon size={13} />
             <span>X</span>
-            <ArrowUpRight size={15} strokeWidth={2} aria-hidden="true" />
+            <ArrowUpRight size={14} strokeWidth={2} className="l-ext-arrow" aria-hidden="true" />
           </a>
         </div>
       </div>
@@ -176,8 +181,8 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
                         tabIndex={isOpen ? 0 : -1}
                         className="l-btn l-btn--soft l-btn--compact"
                       >
+                        <FileText size={14} strokeWidth={2} aria-hidden="true" />
                         <span>{t.caseLabel}</span>
-                        <ArrowUpRight size={14} strokeWidth={2} aria-hidden="true" />
                       </a>
                     </div>
                   </div>

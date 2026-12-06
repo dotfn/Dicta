@@ -1,7 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Globe, History, Mic, RotateCcw, Sparkles } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Download,
+  Globe,
+  History,
+  Loader2,
+  Mic,
+  Play,
+  RotateCcw,
+  Sparkles,
+} from "lucide-react";
 import { HudCapsule, type HudLivePhase } from "@/components/HudCapsule";
 import { SpatialStage } from "@/components/SpatialStage";
 import {
@@ -1013,7 +1024,8 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
                 className="l-ws-phrase-btn"
                 onClick={() => runSpokenPhrase(item)}
               >
-                {item.label}
+                <Play size={13} strokeWidth={2.2} aria-hidden="true" />
+                <span>{item.label}</span>
               </button>
             ))}
           </div>
@@ -1063,11 +1075,20 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
               disabled={modelStatus === "loading"}
               onClick={handlePreloadModel}
             >
-              {modelStatus === "loading"
-                ? t.preloadingBtn(modelProgress)
-                : modelStatus === "error"
-                  ? t.retryLoadBtn
-                  : t.preloadBtn}
+              {modelStatus === "loading" ? (
+                <Loader2 size={14} strokeWidth={2.2} className="l-spin" aria-hidden="true" />
+              ) : modelStatus === "error" ? (
+                <RotateCcw size={14} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Download size={14} strokeWidth={2} aria-hidden="true" />
+              )}
+              <span>
+                {modelStatus === "loading"
+                  ? t.preloadingBtn(modelProgress)
+                  : modelStatus === "error"
+                    ? t.retryLoadBtn
+                    : t.preloadBtn}
+              </span>
             </button>
           )}
         </div>

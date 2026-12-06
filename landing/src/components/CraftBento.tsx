@@ -1,7 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Folder, Globe, Mic, Moon, Sparkles, Sun } from "lucide-react";
+import {
+  Check,
+  ClipboardCheck,
+  Cpu,
+  FileAudio,
+  Folder,
+  Globe,
+  Mic,
+  Moon,
+  Sparkles,
+  Sun,
+  WifiOff,
+} from "lucide-react";
 import { cleanTranscript, type CleanupLevel } from "@/lib/cleanup";
 import { COPY, type Locale } from "@/lib/i18n";
 
@@ -9,7 +21,12 @@ interface CraftBentoProps {
   locale: Locale;
 }
 
-const PIPELINE_STEPS = ["capture", "metal", "gguf", "paste"] as const;
+const PIPELINE_STEPS = [
+  { key: "capture", Icon: Mic },
+  { key: "metal", Icon: Cpu },
+  { key: "gguf", Icon: Sparkles },
+  { key: "paste", Icon: ClipboardCheck },
+] as const;
 const BENTO_CLEANUP_LEVELS: CleanupLevel[] = ["off", "light", "medium"];
 
 export function CraftBento({ locale }: CraftBentoProps) {
@@ -34,7 +51,7 @@ export function CraftBento({ locale }: CraftBentoProps) {
               role="tablist"
               aria-label={t.pipelineCard.stepsAria}
             >
-              {PIPELINE_STEPS.map((key, idx) => (
+              {PIPELINE_STEPS.map(({ key, Icon }, idx) => (
                 <button
                   key={key}
                   type="button"
@@ -43,7 +60,10 @@ export function CraftBento({ locale }: CraftBentoProps) {
                   className={`l-pipe-node ${activeStep === idx ? "is-active" : ""}`}
                   onClick={() => setActiveStep(idx)}
                 >
-                  <span className="l-pipe-node__index">0{idx + 1}</span>
+                  <span className="l-pipe-node__top">
+                    <span className="l-pipe-node__index">0{idx + 1}</span>
+                    <Icon size={14} strokeWidth={2} className="l-pipe-node__icon" aria-hidden="true" />
+                  </span>
                   <span className="l-pipe-node__label">
                     {t.pipelineCard.steps[idx]!.short}
                   </span>
@@ -120,15 +140,24 @@ export function CraftBento({ locale }: CraftBentoProps) {
               </div>
               <ul className="l-disk-list">
                 <li className="l-disk-item">
-                  <span className="l-disk-item__name">ggml-small.bin</span>
+                  <span className="l-disk-item__name">
+                    <FileAudio size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>ggml-small.bin</span>
+                  </span>
                   <span className="l-disk-item__size">488 MB</span>
                 </li>
                 <li className="l-disk-item">
-                  <span className="l-disk-item__name">cleanup-local.gguf</span>
+                  <span className="l-disk-item__name">
+                    <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>cleanup-local.gguf</span>
+                  </span>
                   <span className="l-disk-item__size">In-app</span>
                 </li>
                 <li className="l-disk-item l-disk-item--muted">
-                  <span className="l-disk-item__name">{t.diskCard.networkLabel}</span>
+                  <span className="l-disk-item__name">
+                    <WifiOff size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>{t.diskCard.networkLabel}</span>
+                  </span>
                   <span className="l-disk-item__size">0 KB</span>
                 </li>
               </ul>

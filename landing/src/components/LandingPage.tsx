@@ -1,7 +1,28 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, CheckCircle2, Mail, Moon, Sun } from "lucide-react";
+import {
+  AppWindow,
+  Bell,
+  CheckCircle2,
+  Cpu,
+  FileText,
+  FolderOpen,
+  Gauge,
+  Globe,
+  Mail,
+  Moon,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Zap,
+} from "lucide-react";
+import {
+  AppleIcon,
+  GithubIcon,
+  LinkedInIcon,
+  XIcon,
+} from "@/components/BrandIcons";
 import { CraftBento } from "@/components/CraftBento";
 import { CreatorProjects } from "@/components/CreatorProjects";
 import { DotfnMark } from "@/components/DotfnMark";
@@ -173,7 +194,8 @@ export function LandingPage() {
               onClick={handleJumpToAccess}
               className="l-btn l-btn--dark l-btn--nav"
             >
-              {t.nav.accessCta}
+              <AppleIcon size={14} />
+              <span>{t.nav.accessCta}</span>
             </a>
           </div>
         </div>
@@ -249,10 +271,12 @@ export function LandingPage() {
                   onClick={handleJumpToAccess}
                   className="l-btn l-btn--dark"
                 >
-                  {t.hero.primaryCta}
+                  <Bell size={15} strokeWidth={2} aria-hidden="true" />
+                  <span>{t.hero.primaryCta}</span>
                 </a>
                 <a href="#app" className="l-btn l-btn--soft">
-                  {t.hero.secondaryCta}
+                  <AppWindow size={15} strokeWidth={2} aria-hidden="true" />
+                  <span>{t.hero.secondaryCta}</span>
                 </a>
               </div>
 
@@ -315,7 +339,8 @@ export function LandingPage() {
                       aria-pressed={appView === "general"}
                       onClick={() => setAppView("general")}
                     >
-                      {t.showcase.generalTab}
+                      <SlidersHorizontal size={14} strokeWidth={2} aria-hidden="true" />
+                      <span>{t.showcase.generalTab}</span>
                     </button>
                     <button
                       type="button"
@@ -323,7 +348,8 @@ export function LandingPage() {
                       aria-pressed={appView === "models"}
                       onClick={() => setAppView("models")}
                     >
-                      {t.showcase.modelsTab}
+                      <Cpu size={14} strokeWidth={2} aria-hidden="true" />
+                      <span>{t.showcase.modelsTab}</span>
                     </button>
                   </div>
 
@@ -443,22 +469,42 @@ export function LandingPage() {
                     role="region"
                     aria-label={t.models.tableAria}
                   >
-                    {t.models.rows.map((model) => (
-                      <div key={model.name} className="l-model-row">
-                        <div className="l-model-row__main">
-                          <div className="l-model-row__head">
-                            <span className="l-model-row__name">{model.name}</span>
-                            {model.recommended && (
-                              <span className="l-rec-label">
-                                {t.models.recommended}
-                              </span>
-                            )}
+                    {t.models.rows.map((model, idx) => {
+                      const ModelIcon =
+                        idx === 0
+                          ? Zap
+                          : idx === 1
+                            ? Cpu
+                            : idx === 2
+                              ? Gauge
+                              : idx === 3
+                                ? Sparkles
+                                : FolderOpen;
+                      return (
+                        <div key={model.name} className="l-model-row">
+                          <div className="l-model-row__lead">
+                            <span
+                              className={`l-model-row__icon ${model.recommended ? "is-accent" : ""}`}
+                              aria-hidden="true"
+                            >
+                              <ModelIcon size={16} strokeWidth={2} />
+                            </span>
+                            <div className="l-model-row__main">
+                              <div className="l-model-row__head">
+                                <span className="l-model-row__name">{model.name}</span>
+                                {model.recommended && (
+                                  <span className="l-rec-label">
+                                    {t.models.recommended}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="l-model-row__note">{model.note}</p>
+                            </div>
                           </div>
-                          <p className="l-model-row__note">{model.note}</p>
+                          <span className="l-model-row__size">{model.size}</span>
                         </div>
-                        <span className="l-model-row__size">{model.size}</span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -545,7 +591,8 @@ export function LandingPage() {
                         className="l-input"
                       />
                       <button type="submit" className="l-btn l-btn--dark">
-                        {t.access.submitLabel}
+                        <Bell size={15} strokeWidth={2} aria-hidden="true" />
+                        <span>{t.access.submitLabel}</span>
                       </button>
                     </div>
 
@@ -575,7 +622,10 @@ export function LandingPage() {
                   </form>
 
                   <div className="l-access-panel__meta">
-                    <p className="l-access-panel__req">{t.access.requirements}</p>
+                    <p className="l-access-panel__req">
+                      <AppleIcon size={14} className="l-access-panel__apple" />
+                      <span>{t.access.requirements}</span>
+                    </p>
                     <p className="l-access-panel__mailto">
                       <span>{t.access.mailtoLead}</span>
                       <a href={t.access.mailtoHref} className="l-inline-link">
@@ -660,7 +710,8 @@ export function LandingPage() {
                 rel="noopener noreferrer"
                 className="l-footer__link"
               >
-                dotfn.dev
+                <Globe size={14} strokeWidth={2} aria-hidden="true" />
+                <span>dotfn.dev</span>
               </a>
               <a
                 href={locale === "es" ? "https://dotfn.dev/cv" : "https://dotfn.dev/en/cv"}
@@ -668,7 +719,8 @@ export function LandingPage() {
                 rel="noopener noreferrer"
                 className="l-footer__link"
               >
-                CV
+                <FileText size={14} strokeWidth={2} aria-hidden="true" />
+                <span>CV</span>
               </a>
               <a
                 href="https://github.com/dotfn"
@@ -676,7 +728,8 @@ export function LandingPage() {
                 rel="noopener noreferrer"
                 className="l-footer__link"
               >
-                GitHub
+                <GithubIcon size={14} />
+                <span>GitHub</span>
               </a>
               <a
                 href="https://x.com/dotfn_"
@@ -684,7 +737,8 @@ export function LandingPage() {
                 rel="noopener noreferrer"
                 className="l-footer__link"
               >
-                X (@dotfn_)
+                <XIcon size={13} />
+                <span>X (@dotfn_)</span>
               </a>
               <a
                 href="https://www.linkedin.com/in/dotfn"
@@ -692,7 +746,8 @@ export function LandingPage() {
                 rel="noopener noreferrer"
                 className="l-footer__link"
               >
-                LinkedIn
+                <LinkedInIcon size={14} />
+                <span>LinkedIn</span>
               </a>
             </div>
           </div>
