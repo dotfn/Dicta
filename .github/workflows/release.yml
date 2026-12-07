@@ -127,16 +127,26 @@ jobs:
 
       - name: Update Homebrew Cask in dotfn/homebrew-tap
         env:
+          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ steps.meta.outputs.version }}
           DMG_SHA256: ${{ steps.pkg.outputs.dmg_sha256 }}
           DMG_NAME: ${{ steps.pkg.outputs.dmg_name }}
         run: |
-          if [[ -z "${TAP_TOKEN:-}" ]]; then
-            echo "HOMEBREW_TAP_TOKEN not set; skipping automatic Homebrew tap update."
+          if [[ -n "${TAP_DEPLOY_KEY:-}" ]]; then
+            SSH_DIR="$(mktemp -d)"
+            trap 'rm -rf "$SSH_DIR"' EXIT
+            printf '%s\n' "$TAP_DEPLOY_KEY" > "$SSH_DIR/id_ed25519"
+            chmod 600 "$SSH_DIR/id_ed25519"
+            ssh-keyscan -t ed25519 github.com > "$SSH_DIR/known_hosts" 2>/dev/null
+            export GIT_SSH_COMMAND="ssh -i $SSH_DIR/id_ed25519 -o UserKnownHostsFile=$SSH_DIR/known_hosts -o IdentitiesOnly=yes"
+            git clone "git@github.com:dotfn/homebrew-tap.git" /tmp/homebrew-tap
+          elif [[ -n "${TAP_TOKEN:-}" ]]; then
+            git clone "https://x-access-token:${TAP_TOKEN}@github.com/dotfn/homebrew-tap.git" /tmp/homebrew-tap
+          else
+            echo "Neither HOMEBREW_TAP_DEPLOY_KEY nor HOMEBREW_TAP_TOKEN is set; skipping automatic Homebrew tap update."
             exit 0
           fi
-          git clone "https://x-access-token:${TAP_TOKEN}@github.com/dotfn/homebrew-tap.git" /tmp/homebrew-tap
           mkdir -p /tmp/homebrew-tap/Casks
           cat <<EOF > /tmp/homebrew-tap/Casks/dicta.rb
           cask "dicta" do
