@@ -26,3 +26,4 @@ models/
 dotfn-audit.json
 *.key
 *.key.pub
+.env*
