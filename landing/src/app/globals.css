@@ -2272,7 +2272,7 @@ textarea {
 .l-showcase-layers {
   position: relative;
   width: 100%;
-  aspect-ratio: 840 / 518;
+  aspect-ratio: 998 / 624;
   background: inherit;
 }
 
@@ -2281,17 +2281,15 @@ textarea {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   object-position: top center;
   opacity: 0;
-  transform: scale(0.992);
   pointer-events: none;
-  transition: opacity 240ms var(--ease-out), transform 240ms var(--ease-out);
+  transition: opacity 220ms var(--ease-out);
 }
 
 .l-showcase-layer.is-active {
   opacity: 1;
-  transform: scale(1);
   pointer-events: auto;
 }
 
@@ -2649,7 +2647,7 @@ textarea {
 
 .l-rc-card.is-open .l-rc-card__body-wrap {
   opacity: 1;
-  transform: translateX(0);
+  transform: none;
   pointer-events: auto;
   transition:
     opacity 260ms ease 140ms,
@@ -2687,7 +2685,7 @@ textarea {
 .l-rc-card__hero-frame {
   position: relative;
   display: block;
-  width: 344px;
+  width: 360px;
   aspect-ratio: 16 / 10;
   flex: none;
   border-radius: 12px;
@@ -2695,12 +2693,12 @@ textarea {
   border: 1px solid var(--l-border-strong);
   background: var(--l-surface);
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.1), 0 2px 6px rgba(15, 23, 42, 0.05);
-  transition: transform 240ms var(--ease-out), border-color 180ms ease, box-shadow 240ms ease;
+  transition: border-color 180ms ease, box-shadow 240ms ease;
 }
 
 .l-rc-card__hero-frame:hover {
   border-color: var(--l-control-border);
-  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14), 0 3px 8px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.16), 0 3px 8px rgba(15, 23, 42, 0.08);
 }
 
 .l-rc-card__hero-img {
@@ -2709,11 +2707,6 @@ textarea {
   height: 100%;
   object-fit: cover;
   object-position: top center;
-  transition: transform 320ms var(--ease-out);
-}
-
-.l-rc-card__hero-frame:hover .l-rc-card__hero-img {
-  transform: scale(1.02);
 }
 
 .l-rc-card__top {

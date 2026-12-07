@@ -691,7 +691,8 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
             <div className="l-ws-toolbar">
               <div className="l-ws-toolbar__left">
                 <img
-                  src="/media/app-icon.png"
+                  src="/media/app-icon-88.webp"
+                  srcSet="/media/app-icon-44.webp 1x, /media/app-icon-88.webp 2x"
                   alt=""
                   width={22}
                   height={22}

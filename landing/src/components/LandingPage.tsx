@@ -101,37 +101,43 @@ export function LandingPage() {
     {
       view: "general" as const,
       theme: "light" as const,
-      src: `/media/app-general-${locale}.png`,
+      src1x: `/media/app-general-${locale}-1x.webp`,
+      src2x: `/media/app-general-${locale}-2x.webp`,
       alt: t.showcase.altGeneral,
     },
     {
       view: "general" as const,
       theme: "dark" as const,
-      src: `/media/app-general-${locale}-dark.png`,
+      src1x: `/media/app-general-${locale}-dark-1x.webp`,
+      src2x: `/media/app-general-${locale}-dark-2x.webp`,
       alt: t.showcase.altGeneral,
     },
     {
       view: "models" as const,
       theme: "light" as const,
-      src: `/media/app-models-${locale}.png`,
+      src1x: `/media/app-models-${locale}-1x.webp`,
+      src2x: `/media/app-models-${locale}-2x.webp`,
       alt: t.showcase.altModels,
     },
     {
       view: "models" as const,
       theme: "dark" as const,
-      src: `/media/app-models-${locale}-dark.png`,
+      src1x: `/media/app-models-${locale}-dark-1x.webp`,
+      src2x: `/media/app-models-${locale}-dark-2x.webp`,
       alt: t.showcase.altModels,
     },
     {
       view: "cleanup" as const,
       theme: "light" as const,
-      src: `/media/app-cleanup-${locale}.png`,
+      src1x: `/media/app-cleanup-${locale}-1x.webp`,
+      src2x: `/media/app-cleanup-${locale}-2x.webp`,
       alt: t.showcase.altCleanup,
     },
     {
       view: "cleanup" as const,
       theme: "dark" as const,
-      src: `/media/app-cleanup-${locale}-dark.png`,
+      src1x: `/media/app-cleanup-${locale}-dark-1x.webp`,
+      src2x: `/media/app-cleanup-${locale}-dark-2x.webp`,
       alt: t.showcase.altCleanup,
     },
   ];
@@ -148,7 +154,8 @@ export function LandingPage() {
           <div className="l-header__brand-group">
             <a href="#top" className="l-brand" aria-label={t.nav.homeAria}>
               <img
-                src="/media/app-icon.png"
+                src="/media/app-icon-88.webp"
+                srcSet="/media/app-icon-44.webp 1x, /media/app-icon-88.webp 2x"
                 alt=""
                 width={28}
                 height={28}
@@ -249,7 +256,8 @@ export function LandingPage() {
                 style={{ "--rise-delay": "0ms" } as React.CSSProperties}
               >
                 <img
-                  src="/media/app-icon.png"
+                  src="/media/app-icon-88.webp"
+                  srcSet="/media/app-icon-44.webp 1x, /media/app-icon-88.webp 2x"
                   alt=""
                   width={20}
                   height={20}
@@ -448,11 +456,14 @@ export function LandingPage() {
                         return (
                           <img
                             key={`${slide.view}-${slide.theme}`}
-                            src={slide.src}
+                            src={slide.src2x}
+                            srcSet={`${slide.src1x} 998w, ${slide.src2x} 1996w`}
+                            sizes="(max-width: 1023px) calc(100vw - 48px), 998px"
                             alt={active ? slide.alt : ""}
                             aria-hidden={!active || undefined}
-                            width={1680}
-                            height={1048}
+                            width={1996}
+                            height={1248}
+                            decoding="async"
                             className={`l-showcase-layer ${active ? "is-active" : ""}`}
                           />
                         );
@@ -680,7 +691,8 @@ export function LandingPage() {
           <div className="l-footer__col-brand">
             <div className="l-footer__marks">
               <img
-                src="/media/app-icon.png"
+                src="/media/app-icon-88.webp"
+                srcSet="/media/app-icon-44.webp 1x, /media/app-icon-88.webp 2x"
                 alt=""
                 width={26}
                 height={26}

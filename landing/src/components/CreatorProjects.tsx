@@ -95,6 +95,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
             >
               <img
                 src={project.icon}
+                srcSet={project.iconSrcSet}
                 alt=""
                 width={20}
                 height={20}
@@ -139,6 +140,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
                 <span className="l-rc-card__spine">{project.name}</span>
                 <img
                   src={project.icon}
+                  srcSet={project.iconSrcSet}
                   alt=""
                   width={32}
                   height={32}
@@ -158,6 +160,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
                         <div className="l-rc-card__id">
                           <img
                             src={project.icon}
+                            srcSet={project.iconSrcSet}
                             alt=""
                             width={40}
                             height={40}
@@ -194,9 +197,12 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
                     >
                       <img
                         src={project.heroImage}
+                        srcSet={project.heroSrcSet}
+                        sizes="(max-width: 1023px) calc(100vw - 64px), 360px"
                         alt={isOpen ? project.heroAlt : ""}
-                        width={1440}
-                        height={900}
+                        width={720}
+                        height={450}
+                        decoding="async"
                         className="l-rc-card__hero-img"
                       />
                     </a>

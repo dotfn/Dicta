@@ -65,11 +65,19 @@ export function SpatialStage({
       currentY += (effectiveTargetY - currentY) * 0.12;
       const rx = currentX + (isHovered || pausedRef.current ? 0 : scrollTiltX);
       const ry = currentY;
-      plane.style.transform = `rotateX(${rx.toFixed(3)}deg) rotateY(${ry.toFixed(3)}deg)`;
-
       const stillMoving =
         Math.abs(effectiveTargetX - currentX) > 0.015 ||
         Math.abs(effectiveTargetY - currentY) > 0.015;
+
+      if (!stillMoving && !isHovered && Math.abs(rx) < 0.02 && Math.abs(ry) < 0.02) {
+        // Clear 3D transform at rest so browsers exit the GPU raster layer and paint native Retina pixels
+        plane.style.transform = "";
+        rafId = 0;
+        return;
+      }
+
+      plane.style.transform = `rotateX(${rx.toFixed(3)}deg) rotateY(${ry.toFixed(3)}deg)`;
+
       if (stillMoving || (isHovered && !pausedRef.current)) {
         rafId = window.requestAnimationFrame(tick);
       } else {
