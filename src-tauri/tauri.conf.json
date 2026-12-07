@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "dicta",
+  "productName": "Dicta",
   "version": "0.1.0",
   "identifier": "ai.dotfn.dicta",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "dicta",
+        "title": "Dicta",
         "url": "index.html",
         "width": 840,
         "height": 620,
@@ -38,7 +38,7 @@
       },
       {
         "label": "hud",
-        "title": "dicta HUD",
+        "title": "Dicta HUD",
         "url": "hud.html",
         "width": 280,
         "height": 60,
@@ -58,6 +58,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": false,
     "targets": ["app", "dmg"],
     "icon": [
       "icons/32x32.png",
@@ -75,6 +76,14 @@
           "height": 380
         }
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVGQ0Q0MENCRkY5NjEwMzYKUldRMkVKYi95MEROWHlVQm9oT0YzT2UvTzMzb05UWGIvOVBHMkR6TE5XcnNjK1NEYU0ydVo2THkK",
+      "endpoints": [
+        "https://github.com/dotfn/Dicta/releases/latest/download/latest.json"
+      ]
     }
   }
 }

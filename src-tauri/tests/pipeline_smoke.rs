@@ -1,11 +1,12 @@
-use dicta_lib::config::{CleanupIntensity, LanguageChoice};
+use dicta_lib::config::{CleanupIntensity, LanguageChoice, ResolvedUiLanguage};
+use dicta_lib::pipeline::capture::prepare_speech_for_stt;
 use dicta_lib::pipeline::cleanup::{clean_transcript, CleanupSource};
 use dicta_lib::pipeline::stt::WhisperEngine;
 use std::path::PathBuf;
 
-/// End-to-end Metal Whisper + Cleanup smoke test.
+/// End-to-end Metal Whisper + local GGUF cleanup smoke test.
 /// Run manually with:
-///   DICTA_TEST_MODEL=/path/to/ggml-base.bin DICTA_TEST_PCM=/path/to/audio_16k_f32.pcm \
+///   DICTA_TEST_MODEL=/path/to/ggml-small.bin DICTA_TEST_PCM=/path/to/audio_16k_f32.pcm \
 ///   cargo test --test pipeline_smoke -- --ignored --nocapture
 #[tokio::test]
 #[ignore]
@@ -18,16 +19,24 @@ async fn smoke_metal_whisper_and_cleanup() {
     );
 
     let bytes = std::fs::read(&pcm_path).expect("read PCM file");
-    let samples: Vec<f32> = bytes
+    let raw_samples: Vec<f32> = bytes
         .chunks_exact(4)
         .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
+    let samples = prepare_speech_for_stt(&raw_samples);
 
     let engine = WhisperEngine::new();
+    let prompt = "dicta, dotfn, Tauri, Metal, Whisper";
 
-    // Cold run (includes Metal model load)
+    // Cold run (includes Metal model load + Flash Attention + reusable WhisperState init)
     let cold = engine
-        .transcribe(&model_path, &samples, LanguageChoice::Auto)
+        .transcribe(
+            &model_path,
+            &samples,
+            LanguageChoice::Auto,
+            ResolvedUiLanguage::Es,
+            prompt,
+        )
         .expect("cold metal transcribe");
     println!(
         "[SMOKE] Cold Metal STT ({} ms): {}",
@@ -35,9 +44,15 @@ async fn smoke_metal_whisper_and_cleanup() {
     );
     assert!(!cold.text.trim().is_empty(), "expected non-empty STT text");
 
-    // Warm run (cached WhisperContext in Metal memory)
+    // Warm run (reused WhisperContext + WhisperState in Metal memory)
     let warm = engine
-        .transcribe(&model_path, &samples, LanguageChoice::Auto)
+        .transcribe(
+            &model_path,
+            &samples,
+            LanguageChoice::Auto,
+            ResolvedUiLanguage::Es,
+            prompt,
+        )
         .expect("warm metal transcribe");
     println!(
         "[SMOKE] Warm Metal STT ({} ms): {}",
@@ -45,18 +60,22 @@ async fn smoke_metal_whisper_and_cleanup() {
     );
     assert!(!warm.text.trim().is_empty());
 
-    // Cleanup test (works both with Ollama running or offline deterministic fallback)
-    let ollama_url = std::env::var("DICTA_TEST_OLLAMA_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:11434".to_string());
-    let ollama_model = std::env::var("DICTA_TEST_OLLAMA_MODEL")
-        .unwrap_or_else(|_| "qwen2.5:7b".to_string());
+    let models_dir = model_path
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let cleanup_model_id =
+        std::env::var("DICTA_TEST_CLEANUP_MODEL").unwrap_or_else(|_| "qwen2.5-1.5b".to_string());
 
     let cleaned = clean_transcript(
         &warm.text,
         true,
         CleanupIntensity::Medium,
-        &ollama_url,
-        &ollama_model,
+        &models_dir,
+        &cleanup_model_id,
+        &["dicta".to_string(), "dotfn".to_string()],
+        &[],
+        ResolvedUiLanguage::Es,
     )
     .await;
     println!(
@@ -65,33 +84,39 @@ async fn smoke_metal_whisper_and_cleanup() {
     );
     assert!(!cleaned.text.trim().is_empty());
 
-    // Self-correction + filler test directly through cleanup
+    // Self-correction + filler test directly through cleanup (same glossary -> KV-cache prefix hit!)
     let tricky = "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina";
     let tricky_res = clean_transcript(
         tricky,
         true,
         CleanupIntensity::Medium,
-        &ollama_url,
-        &ollama_model,
+        &models_dir,
+        &cleanup_model_id,
+        &["dicta".to_string(), "dotfn".to_string()],
+        &[],
+        ResolvedUiLanguage::Es,
     )
     .await;
     println!(
-        "[SMOKE] Self-correction ({:?}, {} ms): {}",
+        "[SMOKE] Self-correction (KV-cached, {:?}, {} ms): {}",
         tricky_res.source, tricky_res.elapsed_ms, tricky_res.text
     );
 
-    // Offline fallback verification (pointing at closed port)
-    let offline = clean_transcript(
+    // Missing GGUF fallback verification
+    let missing = clean_transcript(
         tricky,
         true,
         CleanupIntensity::Medium,
-        "http://127.0.0.1:19999",
-        &ollama_model,
+        &models_dir,
+        "nonexistent-model-id",
+        &[],
+        &[],
+        ResolvedUiLanguage::Es,
     )
     .await;
     println!(
-        "[SMOKE] Offline fallback ({:?}, {} ms): {}",
-        offline.source, offline.elapsed_ms, offline.text
+        "[SMOKE] Missing GGUF fallback ({:?}, {} ms): {}",
+        missing.source, missing.elapsed_ms, missing.text
     );
-    assert_eq!(offline.source, CleanupSource::OllamaUnavailableFallback);
+    assert_eq!(missing.source, CleanupSource::LocalModelMissing);
 }

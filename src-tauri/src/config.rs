@@ -146,6 +146,21 @@ pub enum CleanupIntensity {
     Medium,
 }
 
+/// Mutually exclusive cleanup backend. Only ONE backend can be active at a time so
+/// dicta never holds an in-app GGUF model in unified RAM while using an external
+/// local server (Ollama / LM Studio / LAN) or rules-only mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupProvider {
+    /// Embedded GGUF model (downloaded in-app or user-picked `.gguf`) via Metal `llama-cpp-2`.
+    #[default]
+    InApp,
+    /// OpenAI-compatible local or LAN server (Ollama, LM Studio, llama-server, MLX).
+    ExternalServer,
+    /// Zero-RAM deterministic ES/EN cleanup rules (< 1 ms).
+    RulesOnly,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum HudIdleMode {
@@ -153,6 +168,66 @@ pub enum HudIdleMode {
     Hidden,
     MinimalBar,
 }
+
+/// A user-approved word substitution learned from an edit in the History tab.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LearnedReplacement {
+    pub from: String,
+    pub to: String,
+}
+
+impl LearnedReplacement {
+    pub fn normalize(&self) -> Option<Self> {
+        let from = self.from.trim();
+        let to = self.to.trim();
+        if from.is_empty() || to.is_empty() || from.eq_ignore_ascii_case(to) {
+            None
+        } else {
+            Some(Self {
+                from: from.to_string(),
+                to: to.to_string(),
+            })
+        }
+    }
+}
+
+/// Hard ceilings: a long glossary slows Whisper prefill and makes the small
+/// correction model over-apply terms that were never spoken.
+pub const MAX_CUSTOM_WORDS: usize = 50;
+pub const MAX_LEARNED_REPLACEMENTS: usize = 50;
+
+/// Seed vocabulary for dicta's own workflow. Kept short so Whisper's
+/// `initial_prompt` biases spelling without hallucinating the terms.
+pub const DEFAULT_CUSTOM_WORDS: &[&str] = &[
+    "Dicta",
+    "Orca",
+    "Qwen",
+    "Qwen2.5",
+    "Whisper",
+    "llama.cpp",
+    "Metal",
+    "GGUF",
+    "Hugging Face",
+    "Tauri",
+    "Apple Silicon",
+    "macOS",
+    "SwiftUI",
+    "Wispr",
+    "Spanglish",
+    "prompt",
+    "fine-tuning",
+    "glosario",
+    "portapapeles",
+    "Ollama",
+    "Homebrew",
+    "Developer ID",
+    "Keychain",
+    "large-v3-turbo",
+];
+
+/// One deterministic fix from the owner's own dictation: "QAM" was heard when
+/// he meant "Qwen". Editable/removable from Ajustes like any learned pair.
+pub const DEFAULT_LEARNED_REPLACEMENTS: &[(&str, &str)] = &[("qam", "Qwen")];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -164,9 +239,26 @@ pub struct AppConfig {
     pub custom_model_path: Option<String>,
     pub cleanup_enabled: bool,
     pub cleanup_intensity: CleanupIntensity,
-    pub ollama_url: String,
-    pub ollama_model: String,
+    /// Active cleanup provider — mutually exclusive so switching unloads the in-app GGUF from RAM.
+    pub cleanup_provider: CleanupProvider,
+    /// Catalog id of the GGUF correction model downloaded by the user.
+    pub cleanup_model_id: String,
+    /// Optional user-picked `.gguf` file on disk used when `cleanup_provider == InApp`.
+    pub custom_cleanup_model_path: Option<String>,
+    /// OpenAI-compatible base URL for an external local/LAN server (Ollama, LM Studio, MLX, etc.).
+    pub external_llm_url: String,
+    /// Model id on the external server (empty = auto-pick loaded/first model).
+    pub external_llm_model: String,
+    /// Optional Bearer API key for LAN / proxy OpenAI-compatible servers (empty = no auth header).
+    pub external_llm_api_key: String,
+    /// Short, high-value vocabulary fed to Whisper and to the correction prompt.
+    pub custom_words: Vec<String>,
+    /// Deterministic replacements learned from the user's own edits.
+    pub learned_replacements: Vec<LearnedReplacement>,
     pub auto_paste: bool,
+    /// Anchor the original app/window/input when dictation starts so switching to read
+    /// another window or tab doesn't lose the dictation.
+    pub anchor_target_on_start: bool,
     pub hud_idle_mode: HudIdleMode,
     pub ui_language: UiLanguage,
     pub onboarding_completed: bool,
@@ -182,9 +274,25 @@ impl Default for AppConfig {
             custom_model_path: None,
             cleanup_enabled: true,
             cleanup_intensity: CleanupIntensity::Medium,
-            ollama_url: "http://127.0.0.1:11434".to_string(),
-            ollama_model: "qwen2.5:3b".to_string(),
+            cleanup_provider: CleanupProvider::InApp,
+            cleanup_model_id: "qwen2.5-1.5b-q4_k_m".to_string(),
+            custom_cleanup_model_path: None,
+            external_llm_url: "http://127.0.0.1:11434/v1".to_string(),
+            external_llm_model: String::new(),
+            external_llm_api_key: String::new(),
+            custom_words: DEFAULT_CUSTOM_WORDS
+                .iter()
+                .map(|w| (*w).to_string())
+                .collect(),
+            learned_replacements: DEFAULT_LEARNED_REPLACEMENTS
+                .iter()
+                .map(|(from, to)| LearnedReplacement {
+                    from: (*from).to_string(),
+                    to: (*to).to_string(),
+                })
+                .collect(),
             auto_paste: true,
+            anchor_target_on_start: true,
             hud_idle_mode: HudIdleMode::Hidden,
             ui_language: UiLanguage::System,
             onboarding_completed: false,
@@ -233,6 +341,95 @@ impl AppConfig {
         }
         crate::models::model_file_path(models_dir, id)
     }
+
+    pub fn add_custom_word(&mut self, word: &str) -> bool {
+        let word = word.trim().trim_matches(',');
+        if word.is_empty()
+            || self
+                .custom_words
+                .iter()
+                .any(|w| w.eq_ignore_ascii_case(word))
+        {
+            return false;
+        }
+        if self.custom_words.len() >= MAX_CUSTOM_WORDS {
+            self.custom_words.remove(0);
+        }
+        self.custom_words.push(word.to_string());
+        true
+    }
+
+    pub fn remove_custom_word(&mut self, word: &str) {
+        self.custom_words
+            .retain(|w| !w.eq_ignore_ascii_case(word.trim()));
+    }
+
+    pub fn add_learned_replacement(&mut self, from: &str, to: &str) -> bool {
+        let Some(pair) = LearnedReplacement { from: from.to_string(), to: to.to_string() }.normalize()
+        else {
+            return false;
+        };
+        self.learned_replacements
+            .retain(|p| !p.from.eq_ignore_ascii_case(&pair.from));
+        if self.learned_replacements.len() >= MAX_LEARNED_REPLACEMENTS {
+            self.learned_replacements.remove(0);
+        }
+        self.learned_replacements.push(pair);
+        true
+    }
+
+    pub fn remove_learned_replacement(&mut self, from: &str) {
+        self.learned_replacements
+            .retain(|p| !p.from.eq_ignore_ascii_case(from.trim()));
+    }
+
+    /// Whisper's `initial_prompt` is a bias, not a translation layer: kept
+    /// deliberately short so long lists don't hallucinate glossary terms.
+    pub fn whisper_initial_prompt(&self) -> String {
+        let mut prompt = String::new();
+        for word in &self.custom_words {
+            let word = word.trim();
+            if word.is_empty() {
+                continue;
+            }
+            if prompt.is_empty() {
+                prompt.push_str("Vocabulario habitual: ");
+            } else if prompt.len() + word.len() + 2 > 600 {
+                break;
+            } else {
+                prompt.push_str(", ");
+            }
+            prompt.push_str(word);
+        }
+        if prompt.is_empty() {
+            String::new()
+        } else {
+            prompt.push('.');
+            prompt
+        }
+    }
+
+    /// Path of the selected correction GGUF (user-picked file or catalog model inside `models_dir`).
+    pub fn resolved_cleanup_model_path(&self, models_dir: &Path) -> PathBuf {
+        if let Some(custom) = &self.custom_cleanup_model_path {
+            let trimmed = custom.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed);
+            }
+        }
+        let id = self.cleanup_model_id.trim();
+        if id.is_empty() {
+            return models_dir.join("__no_cleanup_model_selected__");
+        }
+        crate::models::cleanup_model_file_path(models_dir, id)
+    }
+
+    /// True only when the in-app Metal GGUF engine should hold weights in RAM.
+    pub fn should_use_in_app_llm(&self) -> bool {
+        self.cleanup_enabled
+            && self.cleanup_intensity != CleanupIntensity::None
+            && self.cleanup_provider == CleanupProvider::InApp
+    }
 }
 
 #[cfg(test)]
@@ -249,6 +446,17 @@ mod tests {
         let parsed: AppConfig = serde_json::from_str(legacy).expect("parse legacy config");
         assert_eq!(parsed.hud_idle_mode, HudIdleMode::Hidden);
         assert!(parsed.onboarding_completed);
+    }
+
+    #[test]
+    fn legacy_config_gets_seed_glossary_and_qam_fix() {
+        let legacy = r#"{"hotkey":"fn_key","onboarding_completed":true}"#;
+        let parsed: AppConfig = serde_json::from_str(legacy).expect("parse legacy config");
+        assert!(parsed.custom_words.iter().any(|w| w == "Qwen"));
+        assert!(parsed.custom_words.len() <= MAX_CUSTOM_WORDS);
+        assert!(parsed.learned_replacements.iter().any(|p| {
+            p.from.eq_ignore_ascii_case("qam") && p.to == "Qwen"
+        }));
     }
 
     #[test]
@@ -339,6 +547,39 @@ mod tests {
         assert_eq!(
             UiLanguage::System.resolve(&["es-MX", "en-US"]),
             ResolvedUiLanguage::Es
+        );
+    }
+
+    #[test]
+    fn cleanup_provider_enforces_single_active_engine() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.cleanup_provider, CleanupProvider::InApp);
+        assert!(cfg.should_use_in_app_llm());
+
+        cfg.cleanup_provider = CleanupProvider::ExternalServer;
+        assert!(!cfg.should_use_in_app_llm());
+
+        cfg.cleanup_provider = CleanupProvider::RulesOnly;
+        assert!(!cfg.should_use_in_app_llm());
+
+        cfg.cleanup_provider = CleanupProvider::InApp;
+        cfg.cleanup_enabled = false;
+        assert!(!cfg.should_use_in_app_llm());
+
+        cfg.cleanup_enabled = true;
+        cfg.cleanup_intensity = CleanupIntensity::None;
+        assert!(!cfg.should_use_in_app_llm());
+    }
+
+    #[test]
+    fn resolved_cleanup_model_path_prefers_custom_gguf() {
+        let cfg = AppConfig {
+            custom_cleanup_model_path: Some("/tmp/my-custom.gguf".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            cfg.resolved_cleanup_model_path(Path::new("/models")),
+            PathBuf::from("/tmp/my-custom.gguf")
         );
     }
 }

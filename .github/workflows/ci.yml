@@ -23,12 +23,15 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Install build tools
+        run: brew install cmake
+
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck and build frontend
         run: pnpm build
 
-      - name: Run Rust unit tests (Metal Whisper)
+      - name: Run Rust unit tests
         working-directory: src-tauri
         run: cargo test --lib

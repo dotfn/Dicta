@@ -1,52 +1,50 @@
-# Arquitectura de dicta
+# Dicta Architecture
 
-**dicta** separa el flujo de dictado en cuatro etapas puras e independientes en Rust, coordinadas por un único estado reactivo que informa al HUD y a la ventana de ajustes mediante eventos de Tauri 2.
+**Dicta** splits voice dictation into four modular Rust pipeline stages coordinated by a single reactive state machine that drives the floating HUD and settings window via Tauri 2 IPC events.
 
 ```text
-Hotkey (CGEventTap) / UI Button
-            │
-            ▼
-  ┌───────────────────┐
-  │ pipeline/capture  │  cpal CoreAudio → mono 16 kHz f32 + nivel RMS atómico (~28 fps al HUD)
-  └─────────┬─────────┘
-            ▼
-  ┌───────────────────┐
-  │ pipeline/stt      │  whisper-rs (whisper.cpp + Metal), WhisperContext cacheado en memoria
-  └─────────┬─────────┘
-            ▼
-  ┌───────────────────┐
-  │ pipeline/cleanup  │  Ollama /api/chat (temp=0) + guardia anti-deriva │ fallback determinista ES/EN
-  └─────────┬─────────┘
-            ▼
-  ┌───────────────────┐
-  │ pipeline/inject   │  arboard (backup portapapeles) → CGEvent ⌘V → restauración portapapeles
-  └───────────────────┘
+Global Hotkey (CGEventTap + Wake Observer) / UI
+                     │
+                     ▼
+  ┌─────────────────────────┐
+  │ pipeline/capture        │  cpal CoreAudio → in-place 80 Hz HPF → adaptive RNNoise → rubato sinc 16 kHz
+  └────────────┬────────────┘
+               ▼
+  ┌─────────────────────────┐
+  │ pipeline/stt            │  whisper-rs (whisper.cpp + Metal), warm WhisperState + safe audio_ctx tiers
+  └────────────┬────────────┘
+               ▼
+  ┌─────────────────────────┐
+  │ pipeline/cleanup        │  Mutually exclusive: In-app Metal GGUF (KV prefix cache)
+  │                         │  │ External OpenAI-compat LAN server │ Deterministic ES/EN rules (< 1 ms)
+  │                         │  + recall/numeric drift guard + ES/EN punctuation polish
+  └────────────┬────────────┘
+               ▼
+  ┌─────────────────────────┐
+  │ pipeline/inject         │  Target-anchor restore (app/window/tab) + CGEvent ⌘V + return auto-paste
+  └─────────────────────────┘
 ```
 
-## Módulos principales (`src-tauri/src/`)
+## Core Rust Modules (`src-tauri/src/`)
 
-| Archivo | Responsabilidad |
+| File | Responsibility |
 | --- | --- |
-| `config.rs` | Configuración persistente en `$APP_DATA/config.json` (atajo, modo hold/toggle, idioma, modelo Whisper, intensidad de limpieza, URL/modelo Ollama). |
-| `models.rs` | Catálogo de modelos GGML multilingües, verificación local y descarga por streaming con progreso y cancelación atómica (`.part` → `.bin`). |
-| `hotkey.rs` | Listener nativo macOS vía `CGEventTapCreate` (`kCGEventFlagsChanged`) en un `CFRunLoop` dedicado. Soporta teclas modificadoras individuales (`Option ⌥ derecha`, `Option ⌥ izquierda`, `Command ⌘ derecha`, `Control ⌃ derecha`, `fn`), re-habilitación automática tras timeout del sistema y re-armado dinámico al otorgar permisos. |
-| `macos/mod.rs` | Comprobación/solicitud de permisos (`AXIsProcessTrusted`, `AVCaptureDevice.authorizationStatusForMediaType:`), apertura directa de paneles de *Ajustes del Sistema* y configuración de la ventana HUD (`NSStatusWindowLevel`, `CanJoinAllSpaces`, `FullScreenAuxiliary`, `setHidesOnDeactivate(false)`, `ignoresMouseEvents(true)`). |
-| `pipeline/capture.rs` | Hilo dedicado para `cpal` (evita restricciones `!Send` de `cpal::Stream`), downmix a mono, resampleo lineal a 16 kHz y cálculo de RMS normalizado para animar el medidor acústico del HUD. |
-| `pipeline/stt.rs` | Wrapper sobre `whisper-rs` con `use_gpu(true)` (Metal). Mantiene el `WhisperContext` caliente entre dictados (solo recarga si cambia el archivo de modelo), aplica padding a clips cortos (<1.1 s) y filtra artefactos conocidos (`[BLANK_AUDIO]`, `[MUSIC]`). |
-| `pipeline/cleanup.rs` | Limpieza en dos capas: (1) limpiador determinista ES/EN para muletillas y tartamudeos inmediatos sin latencia; (2) cliente HTTP opcional a Ollama (`/api/chat` con `think: false` y `temperature: 0`). Incluye **guardia anti-deriva** que rechaza prefijos conversacionales, expansiones excesivas o baja fidelidad léxica frente al dictado original. |
-| `pipeline/inject.rs` | Guarda el portapapeles actual, escribe el texto final, envía `⌘V` vía `CoreGraphics` (`kVK_ANSI_V` + `CGEventFlagCommand`), espera 140 ms para que la app receptora consuma el pegado y restaura el portapapeles original. Degrada a `CopiedOnly` si falta Accesibilidad o si el usuario desactiva pegado automático. |
-| `lib.rs` | Orquesta el ciclo de vida del pipeline, barra de menú (`TrayIconBuilder`), comandos IPC de Tauri y buffer en memoria con historial + métricas por etapa. |
+| `config.rs` | Persistent config at `~/Library/Application Support/ai.dotfn.dicta/config.json` (hotkey, trigger mode, language, STT & cleanup models, mutually exclusive `CleanupProvider`, custom glossary, learned replacements, target-anchor). |
+| `models.rs` | Whisper GGML & Qwen GGUF catalog, streaming downloads with progress/cancellation (`.part` → final file), and safe deletion with active-model reconciliation. |
+| `hotkey.rs` | Native macOS `CGEventTap` (`kCGEventFlagsChanged` + `kCGEventKeyDown`) on a dedicated `CFRunLoop`. Supports `Fn / Globe` (`63`/`179`) and right/left modifiers, cancels shortcut chords in Hold mode, aborts active recording on `Esc`, and re-enables automatically on sleep/wake. |
+| `macos/mod.rs` | Permission checks (`AXIsProcessTrusted`, `AVCaptureDevice`), System Settings deep links, floating HUD window styling (`NSStatusWindowLevel`, click-through), cursor context (`AXUIElement`), and `NSWorkspaceDidWakeNotification` observer. |
+| `macos/target_anchor.rs` | Captures app/window/tab/element snapshot at recording start; restores original window or browser tab if the user switched away just to read, or enters clipboard-safe return-to-target auto-paste. |
+| `pipeline/capture.rs` | Dedicated `cpal` thread with 120 s safety cap, zero-copy `stop_raw`, in-place 80 Hz Butterworth high-pass, adaptive `nnnoiseless` (RNNoise), `rubato` windowed-sinc resampling, and non-destructive edge prep. |
+| `pipeline/stt.rs` | Warm Metal `WhisperContext` + persistent `WhisperState`, safe `audio_ctx` tiers (`512`/`768`/`1024`/`1500`), deterministic greedy decode, and artifact/script filtering. |
+| `pipeline/local_llm.rs` | Dedicated worker thread owning `(LlamaBackend, LlamaModel, LlamaContext)` on Metal with KV-cache prefix reuse, auto-detected chat templates (ChatML, Llama 3, Gemma, Mistral, Phi-3/4), and instant `unload_any()` RAM release. |
+| `pipeline/external_llm.rs` | Zero-polling OpenAI-compatible client (`/v1/chat/completions`, `/v1/models`, Ollama `/api/ps`) for Ollama, LM Studio, `llama-server`, MLX-LM, and LAN hosts (with optional Bearer API key). |
+| `pipeline/cleanup.rs` | Smart Bypass, deterministic ES/EN cleanup, balanced ES/EN punctuation polisher, numeric invariance + word-recall drift guard, and cursor-aware casing/formatting. |
+| `pipeline/learning.rs` | Extracts single-word deterministic replacements when the user fixes a dictation in History. |
+| `pipeline/inject.rs` | Safe clipboard placement, `CGEvent` `⌘V` synthesis, and payload-verified delayed auto-paste. |
+| `updater.rs` | Install-channel detection (`Homebrew` vs `Direct` DMG vs `Dev`) and GitHub Releases check so Homebrew installs defer to `brew upgrade --cask dicta` while direct DMG installs use `tauri-plugin-updater`. |
+| `lib.rs` | Pipeline orchestration, sequential Metal warmup, back-to-back queued dictation, menu bar tray, and Tauri IPC commands. |
 
-## Ventanas y Frontend (`src/`)
+## Windows & Frontend (`src/`)
 
-El frontend usa dos entradas Vite livianas para evitar parpadeos y mantener el HUD aislado:
-
-- **`hud.html` → `src/hud-main.tsx` (`HudPill.tsx`)**: ventana transparente sin bordes, siempre arriba y *click-through*. Escucha `pipeline-state` y `audio-level`.
-- **`index.html` → `src/main.tsx` (`App.tsx`)**: ventana de onboarding y ajustes (General, Motor STT, Limpieza con sandbox de prueba en vivo, e Historial con desglose de latencias). Al cerrarse se oculta en lugar de salir para mantener **dicta** activo en la barra de menú.
-
-## Eventos IPC (Rust → Frontend)
-
-- `pipeline-state`: fase actual (`idle`, `recording`, `transcribing`, `cleaning`, `done`, `error`), mensaje, preview, duración y fuente de limpieza.
-- `audio-level`: flotante `0.0..1.0` emitido a ~28 Hz solo durante `recording`.
-- `model-download-progress`: bytes descargados, total y porcentaje de descarga del modelo GGML.
-- `dictation-recorded`: registro completo con texto original, texto final y métricas (`record_ms`, `stt_ms`, `cleanup_ms`, `inject_ms`, `total_ms`).
+- **`hud.html` → `src/hud-main.tsx` (`HudPill.tsx`)**: Borderless, transparent, click-through floating pill above all spaces.
+- **`index.html` → `src/main.tsx` (`App.tsx` + `SettingsView.tsx`)**: Native macOS Tahoe settings window (General, Models, Cleanup, History, About). Closing hides the window while Dicta stays resident in the menu bar.

@@ -15,7 +15,6 @@ import type {
   DictationRecord,
   DownloadProgressEvent,
   ModelStatus,
-  OllamaStatus,
   PermissionsStatus,
   PipelinePhase,
   PipelineStateEvent,
@@ -78,12 +77,7 @@ export function App() {
     hotkey_active: false,
   });
   const [models, setModels] = useState<ModelStatus[]>([]);
-  const [ollama, setOllama] = useState<OllamaStatus>({
-    available: false,
-    url: "http://127.0.0.1:11434",
-    models: [],
-    recommended_model: null,
-  });
+  const [cleanupModels, setCleanupModels] = useState<ModelStatus[]>([]);
   const [history, setHistory] = useState<DictationRecord[]>([]);
   const [downloadProgress, setDownloadProgress] =
     useState<DownloadProgressEvent | null>(null);
@@ -147,9 +141,9 @@ export function App() {
     setModels(list);
   }, []);
 
-  const refreshOllama = useCallback(async () => {
-    const status = await api.getOllamaStatus();
-    setOllama(status);
+  const refreshCleanupModels = useCallback(async () => {
+    const list = await api.listCleanupModels();
+    setCleanupModels(list);
   }, []);
 
   useEffect(() => {
@@ -158,16 +152,16 @@ export function App() {
       api.getSystemLocale(),
       api.getPermissions(),
       api.listModels(),
-      api.getOllamaStatus(),
+      api.listCleanupModels(),
       api.getHistory(),
       api.getPipelineState(),
     ])
-      .then(([cfg, locale, perms, mods, ol, hist, pipe]) => {
+      .then(([cfg, locale, perms, mods, cleanupMods, hist, pipe]) => {
         setConfig(cfg);
         setSystemLocale(locale);
         setPermissions(perms);
         setModels(mods);
-        setOllama(ol);
+        setCleanupModels(cleanupMods);
         setHistory(hist);
         setPhase(pipe.phase);
       })
@@ -216,6 +210,7 @@ export function App() {
         setDownloadProgress(e.payload);
         if (e.payload.status === "completed") {
           refreshModels();
+          refreshCleanupModels();
           api.getConfig().then(setConfig).catch(() => {});
         }
       },
@@ -229,7 +224,7 @@ export function App() {
       unlistenRecord.then((fn) => fn());
       unlistenDl.then((fn) => fn());
     };
-  }, [refreshModels, refreshPermissions]);
+  }, [refreshModels, refreshCleanupModels, refreshPermissions]);
 
   const handleUpdateConfig = async (next: AppConfig) => {
     setBannerError(null);
@@ -289,9 +284,65 @@ export function App() {
     }
   };
 
+  const handleDownloadCleanupModel = async (modelId: string) => {
+    setBannerError(null);
+    setDownloadProgress({
+      model_id: modelId,
+      downloaded_bytes: 0,
+      total_bytes: 1,
+      percent: 0,
+      status: "downloading",
+      message: null,
+    });
+    try {
+      await api.downloadCleanupModel(modelId);
+      await refreshCleanupModels();
+      const updated = await api.getConfig();
+      setConfig(updated);
+    } catch (err) {
+      const msg = String(err);
+      if (
+        !msg.includes("DOWNLOAD_CANCELLED") &&
+        !msg.includes("cancelada") &&
+        !msg.includes("cancelled")
+      ) {
+        setBannerError(msg);
+      }
+      setDownloadProgress(null);
+    }
+  };
+
+  const handleDeleteCleanupModel = async (modelId: string) => {
+    setBannerError(null);
+    try {
+      const res = await api.deleteCleanupModel(modelId);
+      setConfig(res.config);
+      setCleanupModels(res.models);
+    } catch (err) {
+      setBannerError(String(err));
+      await Promise.all([
+        refreshCleanupModels().catch(() => {}),
+        api.getConfig().then(setConfig).catch(() => {}),
+      ]);
+    }
+  };
+
   const handleClearHistory = async () => {
     await api.clearHistory();
     setHistory([]);
+  };
+
+  const handleLearnCorrection = async (id: string, editedText: string) => {
+    setBannerError(null);
+    try {
+      const res = await api.learnFromCorrection(id, editedText);
+      setConfig(res.config);
+      setHistory((prev) => prev.map((r) => (r.id === res.record.id ? res.record : r)));
+      return res;
+    } catch (err) {
+      setBannerError(String(err));
+      throw err;
+    }
   };
 
   if (!config) {
@@ -299,7 +350,7 @@ export function App() {
       <div className="mac-app mac-app--loading">
         <div className="mac-loading" data-tauri-drag-region>
           <span className="mac-loading__title" data-tauri-drag-region>
-            dicta
+            Dicta
           </span>
         </div>
       </div>
@@ -336,7 +387,7 @@ export function App() {
       theme={theme}
       permissions={permissions}
       models={models}
-      ollama={ollama}
+      cleanupModels={cleanupModels}
       history={history}
       downloadProgress={downloadProgress}
       bannerError={bannerError}
@@ -344,11 +395,13 @@ export function App() {
       onChangeTheme={handleThemeChange}
       onUpdateConfig={handleUpdateConfig}
       onRefreshPermissions={refreshPermissions}
-      onRefreshOllama={refreshOllama}
+      onDownloadCleanupModel={handleDownloadCleanupModel}
       onDownloadModel={handleDownloadModel}
       onCancelDownload={handleCancelDownload}
       onDeleteModel={handleDeleteModel}
+      onDeleteCleanupModel={handleDeleteCleanupModel}
       onClearHistory={handleClearHistory}
+      onLearnCorrection={handleLearnCorrection}
       onReopenOnboarding={() =>
         handleUpdateConfig({ ...config, onboarding_completed: false })
       }

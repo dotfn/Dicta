@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_PATH="$ROOT_DIR/src-tauri/target/release/bundle/macos/dicta.app"
+APP_PATH="$ROOT_DIR/src-tauri/target/release/bundle/macos/Dicta.app"
 ENTITLEMENTS_PATH="$ROOT_DIR/src-tauri/Entitlements.plist"
 
 detect_signing_identity() {
@@ -17,6 +17,7 @@ detect_signing_identity() {
   local pattern match
   for pattern in \
     "Developer ID Application:" \
+    "Dicta Local Dev" \
     "dicta Local Dev" \
     "Apple Development:"
   do
@@ -34,10 +35,10 @@ cd "$ROOT_DIR"
 
 SIGNING_IDENTITY=""
 if SIGNING_IDENTITY="$(detect_signing_identity)"; then
-  echo "[dicta] Firma estable detectada: $SIGNING_IDENTITY"
+  echo "[Dicta] Firma estable detectada: $SIGNING_IDENTITY"
 else
-  echo "[dicta] Aviso: no se encontró ninguna identidad válida en el Llavero (Developer ID Application / dicta Local Dev / Apple Development)." >&2
-  echo "[dicta] Se compilará con firma ad-hoc; macOS podría pedir re-autorizar Accesibilidad en cada rebuild." >&2
+  echo "[Dicta] Aviso: no se encontró ninguna identidad válida en el Llavero (Developer ID Application / Dicta Local Dev / Apple Development)." >&2
+  echo "[Dicta] Se compilará con firma ad-hoc; macOS podría pedir re-autorizar Accesibilidad en cada rebuild." >&2
 fi
 
 # Build .app first without forcing online TSA timestamping during Tauri's bundle step;
@@ -45,7 +46,7 @@ fi
 env -u APPLE_SIGNING_IDENTITY pnpm tauri build --bundles app
 
 if [[ ! -d "$APP_PATH" ]]; then
-  echo "[dicta] Error: no se encontró el bundle compilado en $APP_PATH" >&2
+  echo "[Dicta] Error: no se encontró el bundle compilado en $APP_PATH" >&2
   exit 1
 fi
 
@@ -68,7 +69,7 @@ else
   codesign "${SIGN_ARGS[@]}" --sign - "$APP_PATH"
 fi
 
-echo "[dicta] Verificando firma del bundle..."
+echo "[Dicta] Verificando firma del bundle..."
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 codesign -dr - "$APP_PATH"
-echo "[dicta] Bundle listo: $APP_PATH"
+echo "[Dicta] Bundle listo: $APP_PATH"

@@ -35,6 +35,7 @@ export interface TranslationDict {
     stt: string;
     cleanup: string;
     history: string;
+    about: string;
   };
   nav: {
     ariaLabel: string;
@@ -77,6 +78,8 @@ export interface TranslationDict {
     minimalBar: string;
     autoPasteLabel: string;
     autoPasteHint: string;
+    anchorTargetLabel: string;
+    anchorTargetHint: string;
     appearanceSection: string;
     themeLabel: string;
     themeAria: string;
@@ -118,20 +121,52 @@ export interface TranslationDict {
     off: string;
     light: string;
     medium: string;
-    ollamaSectionTitle: string;
-    detect: string;
-    statusLabel: string;
-    connected: string;
-    modelCount: (count: number) => string;
-    ollamaModelLabel: string;
-    ollamaOfflineTitle: (url: string) => string;
-    ollamaOfflineHintPrefix: string;
+    providerLabel: string;
+    providerHint: string;
+    providerAria: string;
+    providerInApp: string;
+    providerExternal: string;
+    providerRulesOnly: string;
+    rulesOnlyFooter: string;
+    customGgufLabel: string;
+    customGgufDialogTitle: string;
+    externalSectionTitle: string;
+    externalSectionFooter: string;
+    externalDetectBtn: string;
+    externalDetecting: string;
+    externalDetectedHint: string;
+    externalNoneDetected: string;
+    externalUrlLabel: string;
+    externalUrlPlaceholder: string;
+    externalTestBtn: string;
+    externalModelLabel: string;
+    externalModelAuto: string;
+    externalModelLoadedTag: string;
+    externalApiKeyLabel: string;
+    externalApiKeyPlaceholder: string;
+    externalConnected: (label: string, count: number) => string;
+    externalUnreachable: string;
+    modelsSectionTitle: string;
+    modelsSectionFooter: string;
+    deleteTooltip: (name: string, sizeMb: number) => string;
+    confirmDeleteAria: (name: string, sizeMb: number) => string;
+    catalog: Record<string, ModelCopy>;
     trySectionTitle: string;
     runTest: string;
     processing: string;
     samplePlaceholder: string;
     sampleDefault: string;
     sampleAria: string;
+    glossaryTitle: string;
+    glossaryHint: string;
+    glossaryPlaceholder: string;
+    glossaryAdd: string;
+    glossaryEmpty: string;
+    glossaryRemoveAria: (word: string) => string;
+    learnedTitle: string;
+    learnedHint: string;
+    learnedEmpty: string;
+    learnedRemoveAria: (from: string) => string;
     sources: Record<CleanupSource, string>;
   };
   history: {
@@ -140,6 +175,11 @@ export interface TranslationDict {
     emptyHintToggle: (cap: string) => string;
     sessionCount: (count: number) => string;
     originalPrefix: string;
+    editAria: string;
+    edit: string;
+    saveLearning: string;
+    cancelEdit: string;
+    learnedNote: (count: number) => string;
   };
   onboarding: {
     title: string;
@@ -169,11 +209,40 @@ export interface TranslationDict {
     pastedMs: (ms: number) => string;
     copied: string;
     copiedNoAccessibility: string;
+    copiedNoField: string;
+    readyReturnToField: string;
     errorFallback: string;
     micPermissionRequired: string;
     modelMissing: string;
     sttTimeout: string;
     minimalBarAria: (cap: string) => string;
+  };
+  about: {
+    tagline: string;
+    creatorSection: string;
+    creatorFooter: string;
+    location: string;
+    role: string;
+    bio: string;
+    websiteLabel: string;
+    emailLabel: string;
+    detailsSection: string;
+    updatesLabel: string;
+    checkUpdates: string;
+    checkingUpdates: string;
+    upToDate: string;
+    updateAvailable: (version: string) => string;
+    installUpdate: (version: string) => string;
+    installingUpdate: string;
+    copyBrewUpgrade: string;
+    channelLabels: Record<"homebrew" | "direct" | "dev", string>;
+    installSourceLabel: string;
+    privacyLabel: string;
+    privacyValue: string;
+    engineLabel: string;
+    engineValue: string;
+    stackLabel: string;
+    stackValue: string;
   };
 }
 
@@ -214,6 +283,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       stt: "Models",
       cleanup: "Cleanup",
       history: "History",
+      about: "About",
     },
     nav: {
       ariaLabel: "Main navigation",
@@ -255,7 +325,9 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       hidden: "Hidden",
       minimalBar: "Minimal bar",
       autoPasteLabel: "Auto-paste at cursor",
-      autoPasteHint: "Pastes with ⌘V and restores your previous clipboard.",
+      autoPasteHint: "Pastes with ⌘V and keeps your dictated text safe in clipboard.",
+      anchorTargetLabel: "Keep original input on switch",
+      anchorTargetHint: "If you switch windows or tabs just to read while dictating, Dicta returns to the original field or auto-pastes when you go back.",
       appearanceSection: "Appearance",
       themeLabel: "Theme",
       themeAria: "Interface theme",
@@ -310,15 +382,53 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       off: "Off",
       light: "Light",
       medium: "Medium",
-      ollamaSectionTitle: "Local LLM (Ollama)",
-      detect: "Check",
-      statusLabel: "Status",
-      connected: "Connected",
-      modelCount: (count) => `${count} ${count === 1 ? "model" : "models"}`,
-      ollamaModelLabel: "Model",
-      ollamaOfflineTitle: (url) => `Ollama is not running at ${url}`,
-      ollamaOfflineHintPrefix:
-        "Built-in ES/EN cleanup runs instantly with zero latency. For local LLM cleanup, start Ollama and run",
+      providerLabel: "Cleanup engine",
+      providerHint: "Only one engine stays active in RAM at a time.",
+      providerAria: "Cleanup engine",
+      providerInApp: "In-app",
+      providerExternal: "Local server",
+      providerRulesOnly: "Rules only",
+      rulesOnlyFooter:
+        "Instant deterministic ES/EN cleanup (< 1 ms, 0 MB RAM). In-app GGUF weights are unloaded from memory.",
+      customGgufLabel: "Custom GGUF file (.gguf)",
+      customGgufDialogTitle: "Select local GGUF model (.gguf)",
+      externalSectionTitle: "Local or LAN Server (Ollama, LM Studio, MLX)",
+      externalSectionFooter:
+        "While connected to an external server, Dicta unloads its in-app GGUF from RAM so your machine never holds two models at once.",
+      externalDetectBtn: "Detect",
+      externalDetecting: "Scanning…",
+      externalDetectedHint: "Running servers found on this Mac:",
+      externalNoneDetected: "No local server detected on ports 11434, 1234, or 8080.",
+      externalUrlLabel: "Server URL",
+      externalUrlPlaceholder: "http://127.0.0.1:11434/v1 or LAN IP",
+      externalTestBtn: "Connect",
+      externalModelLabel: "Model",
+      externalModelAuto: "Auto (loaded / first model)",
+      externalModelLoadedTag: "In RAM",
+      externalApiKeyLabel: "API key",
+      externalApiKeyPlaceholder: "Optional (Bearer token for LAN/proxy)",
+      externalConnected: (label, count) =>
+        `${label} connected · ${count} model${count === 1 ? "" : "s"}`,
+      externalUnreachable: "Could not reach server; falling back to local rules.",
+      modelsSectionTitle: "Correction Models",
+      modelsSectionFooter:
+        "You download one yourself and Dicta runs it in-app with Metal. No Ollama, account or setup.",
+      deleteTooltip: (name, sizeMb) => `Delete ${name} (${sizeMb} MB)`,
+      confirmDeleteAria: (name, sizeMb) => `Confirm deleting ${name} (${sizeMb} MB)`,
+      catalog: {
+        "qwen2.5-0.5b-q4_k_m": {
+          name: "Qwen2.5 0.5B",
+          summary: "Almost instant. Removes fillers and fixes punctuation; long rewrites may stay unrepaired.",
+        },
+        "qwen2.5-1.5b-q4_k_m": {
+          name: "Qwen2.5 1.5B",
+          summary: "Recommended. Balanced Spanish/English correction with low latency.",
+        },
+        "qwen2.5-3b-q4_k_m": {
+          name: "Qwen2.5 3B",
+          summary: "Highest quality repairing false starts. Qwen Research license: non-commercial, include LICENSE and notice.",
+        },
+      },
       trySectionTitle: "Try Cleanup",
       runTest: "Test",
       processing: "Running…",
@@ -326,12 +436,26 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       sampleDefault:
         "um, uh... let's meet tomorrow at two, actually at three in the office.Also check dotfn.dev",
       sampleAria: "Sample transcript for cleanup",
+      glossaryTitle: "Custom words",
+      glossaryHint: "Names, acronyms, or terms Whisper and cleanup should recognize (up to 50).",
+      glossaryPlaceholder: "Add a word or name…",
+      glossaryAdd: "Add",
+      glossaryEmpty: "No custom words yet.",
+      glossaryRemoveAria: (word) => `Remove ${word}`,
+      learnedTitle: "Learned corrections",
+      learnedHint: "Applied deterministically before cleanup with zero latency.",
+      learnedEmpty: "Edit any dictation in History to teach single-word fixes.",
+      learnedRemoveAria: (from) => `Forget correction for ${from}`,
       sources: {
-        ollama: "Ollama",
+        local_model: "In-app model",
+        local_model_missing: "Local cleanup",
+        external_server: "Local server",
+        external_server_unavailable: "Local fallback (server offline)",
+        ollama: "Ollama (legacy)",
         deterministic: "Local ES/EN",
         raw: "Unchanged",
-        drift_fallback: "Original (drift guard)",
-        ollama_unavailable_fallback: "Local ES/EN fallback",
+        drift_fallback: "Local cleanup (drift guard)",
+        ollama_unavailable_fallback: "Local ES/EN fallback (legacy)",
       },
     },
     history: {
@@ -340,10 +464,16 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       emptyHintToggle: (cap) => `Press ${cap} in any app to start dictating.`,
       sessionCount: (count) => `This session (${count})`,
       originalPrefix: "Original:",
+      editAria: "Edit this dictation and learn from it",
+      edit: "Fix",
+      saveLearning: "Learn",
+      cancelEdit: "Cancel",
+      learnedNote: (count) =>
+        count > 0 ? `Learned ${count} replacement${count === 1 ? "" : "s"}.` : "No new replacements; the edit was saved.",
     },
     onboarding: {
       title: "Setup",
-      headline: "Set up dicta",
+      headline: "Set up Dicta",
       subtitle: "Allow two macOS permissions and pick a local Whisper model.",
       permissionsSection: "Permissions",
       microphoneHint: "Captures audio locally while you dictate.",
@@ -360,7 +490,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       testAria: "Dictation test field",
       readyFooter: "Everything is ready to dictate in any app.",
       incompleteFooter: "You can finish remaining steps anytime in Settings.",
-      startButton: "Start using dicta",
+      startButton: "Start using Dicta",
       continueButton: "Continue to Settings",
     },
     hud: {
@@ -371,11 +501,44 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       pastedMs: (ms) => `Pasted · ${ms} ms`,
       copied: "Copied to clipboard",
       copiedNoAccessibility: "Copied · enable Accessibility",
+      copiedNoField: "Copied · no active field",
+      readyReturnToField: "Ready · Return to field (⌘V)",
       errorFallback: "Dictation error",
       micPermissionRequired: "Microphone permission required",
       modelMissing: "Whisper model required",
       sttTimeout: "Transcription timed out",
-      minimalBarAria: (cap) => `dicta ready (${cap})`,
+      minimalBarAria: (cap) => `Dicta ready (${cap})`,
+    },
+    about: {
+      tagline: "Local push-to-talk dictation for macOS Apple Silicon.",
+      creatorSection: "Created by",
+      creatorFooter: "Crafted independently under the dotfn personal brand.",
+      location: "Mar del Plata, Argentina",
+      role: "Full Stack Engineer · Design, code & AI",
+      bio: "I design and engineer digital products end to end, with no middlemen. Focused on native software, thoughtful interfaces, and local-first AI.",
+      websiteLabel: "dotfn.dev",
+      emailLabel: "Email",
+      detailsSection: "App Details",
+      updatesLabel: "Updates",
+      checkUpdates: "Check for updates",
+      checkingUpdates: "Checking…",
+      upToDate: "Up to date",
+      updateAvailable: (v) => `v${v} available`,
+      installUpdate: (v) => `Install v${v}`,
+      installingUpdate: "Installing…",
+      copyBrewUpgrade: "Copy brew upgrade",
+      channelLabels: {
+        homebrew: "Homebrew",
+        direct: "Direct DMG",
+        dev: "Local dev",
+      },
+      installSourceLabel: "Install channel",
+      privacyLabel: "Privacy",
+      privacyValue: "100% local · Zero audio saved or uploaded",
+      engineLabel: "Inference",
+      engineValue: "whisper.cpp + llama.cpp (Metal)",
+      stackLabel: "Built with",
+      stackValue: "Tauri 2 · Rust · React",
     },
   },
   es: {
@@ -414,6 +577,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       stt: "Modelos",
       cleanup: "Limpieza",
       history: "Historial",
+      about: "Acerca de",
     },
     nav: {
       ariaLabel: "Navegación principal",
@@ -455,7 +619,9 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       hidden: "Oculta",
       minimalBar: "Barra mínima",
       autoPasteLabel: "Pegar automáticamente",
-      autoPasteHint: "Inserta con ⌘V y restaura tu portapapeles anterior.",
+      autoPasteHint: "Inserta con ⌘V y mantiene tu dictado seguro en el portapapeles.",
+      anchorTargetLabel: "Mantener el campo al cambiar de vista",
+      anchorTargetHint: "Si pasás a otra ventana o pestaña solo a leer mientras dictás, Dicta vuelve al campo original o pega al regresar.",
       appearanceSection: "Apariencia",
       themeLabel: "Tema",
       themeAria: "Tema de la interfaz",
@@ -511,15 +677,53 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       off: "Desactivada",
       light: "Suave",
       medium: "Media",
-      ollamaSectionTitle: "Ollama local (opcional)",
-      detect: "Comprobar",
-      statusLabel: "Estado",
-      connected: "Conectado",
-      modelCount: (count) => `${count} ${count === 1 ? "modelo" : "modelos"}`,
-      ollamaModelLabel: "Modelo",
-      ollamaOfflineTitle: (url) => `Ollama no está corriendo en ${url}`,
-      ollamaOfflineHintPrefix:
-        "La limpieza determinista ES/EN funciona al instante sin latencia. Para usar LLM local, inicia Ollama y ejecuta",
+      providerLabel: "Motor de limpieza",
+      providerHint: "Solo queda un motor activo en RAM a la vez para ahorrar recursos.",
+      providerAria: "Motor de limpieza",
+      providerInApp: "En la app",
+      providerExternal: "Servidor local",
+      providerRulesOnly: "Solo reglas",
+      rulesOnlyFooter:
+        "Limpieza determinista ES/EN instantánea (< 1 ms, 0 MB RAM). El modelo GGUF interno se descarga de la memoria.",
+      customGgufLabel: "Archivo GGUF propio (.gguf)",
+      customGgufDialogTitle: "Seleccionar modelo local (.gguf)",
+      externalSectionTitle: "Servidor local o en red (Ollama, LM Studio, MLX)",
+      externalSectionFooter:
+        "Mientras usás un servidor externo, Dicta libera su GGUF interno de la RAM para no cargar dos modelos a la vez.",
+      externalDetectBtn: "Detectar",
+      externalDetecting: "Buscando…",
+      externalDetectedHint: "Servidores activos en tu Mac:",
+      externalNoneDetected: "No se detectó servidor local en los puertos 11434, 1234 ni 8080.",
+      externalUrlLabel: "URL del servidor",
+      externalUrlPlaceholder: "http://127.0.0.1:11434/v1 o IP en tu red",
+      externalTestBtn: "Conectar",
+      externalModelLabel: "Modelo",
+      externalModelAuto: "Automático (en RAM / primero)",
+      externalModelLoadedTag: "En RAM",
+      externalApiKeyLabel: "API key",
+      externalApiKeyPlaceholder: "Opcional (Bearer token para red/proxy)",
+      externalConnected: (label, count) =>
+        `${label} conectado · ${count} modelo${count === 1 ? "" : "s"}`,
+      externalUnreachable: "No se pudo conectar; se usarán reglas locales.",
+      modelsSectionTitle: "Modelos de corrección",
+      modelsSectionFooter:
+        "Tú descargas uno y Dicta lo ejecuta dentro de la app con Metal. Sin Ollama, cuenta ni configuración.",
+      deleteTooltip: (name, sizeMb) => `Eliminar ${name} (${sizeMb} MB)`,
+      confirmDeleteAria: (name, sizeMb) => `Confirmar eliminación de ${name} (${sizeMb} MB)`,
+      catalog: {
+        "qwen2.5-0.5b-q4_k_m": {
+          name: "Qwen2.5 0.5B",
+          summary: "Casi instantáneo. Quita muletillas y corrige puntuación; reformulaciones largas pueden quedar sin reparar.",
+        },
+        "qwen2.5-1.5b-q4_k_m": {
+          name: "Qwen2.5 1.5B",
+          summary: "Recomendado. Buena corrección en español e inglés con latencia baja.",
+        },
+        "qwen2.5-3b-q4_k_m": {
+          name: "Qwen2.5 3B",
+          summary: "Máxima calidad reparando false starts. Licencia Qwen Research: uso no comercial, incluir LICENSE y notice.",
+        },
+      },
       trySectionTitle: "Probar limpieza",
       runTest: "Probar",
       processing: "Procesando…",
@@ -527,12 +731,26 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       sampleDefault:
         "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina.Además revisa dotfn.dev",
       sampleAria: "Texto de prueba para limpieza",
+      glossaryTitle: "Palabras personalizadas",
+      glossaryHint: "Nombres, siglas o términos que Whisper y la limpieza deben reconocer (hasta 50).",
+      glossaryPlaceholder: "Agregar una palabra o nombre…",
+      glossaryAdd: "Agregar",
+      glossaryEmpty: "Todavía no hay palabras personalizadas.",
+      glossaryRemoveAria: (word) => `Quitar ${word}`,
+      learnedTitle: "Correcciones aprendidas",
+      learnedHint: "Se aplican antes de la limpieza, sin costo de latencia.",
+      learnedEmpty: "Editá cualquier dictado en Historial para enseñar correcciones de una palabra.",
+      learnedRemoveAria: (from) => `Olvidar corrección de ${from}`,
       sources: {
-        ollama: "Ollama",
+        local_model: "Modelo en la app",
+        local_model_missing: "Limpieza local",
+        external_server: "Servidor local",
+        external_server_unavailable: "Reglas locales (servidor offline)",
+        ollama: "Ollama (legado)",
         deterministic: "Local ES/EN",
         raw: "Sin cambios",
-        drift_fallback: "Original (anti-deriva)",
-        ollama_unavailable_fallback: "Fallback local ES/EN",
+        drift_fallback: "Limpieza local (anti-deriva)",
+        ollama_unavailable_fallback: "Fallback local ES/EN (legado)",
       },
     },
     history: {
@@ -541,10 +759,18 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       emptyHintToggle: (cap) => `Pulsa ${cap} en cualquier app para empezar a dictar.`,
       sessionCount: (count) => `Esta sesión (${count})`,
       originalPrefix: "Original:",
+      editAria: "Editar este dictado y aprender de él",
+      edit: "Corregir",
+      saveLearning: "Aprender",
+      cancelEdit: "Cancelar",
+      learnedNote: (count) =>
+        count > 0
+          ? `Se aprendió ${count} reemplazo${count === 1 ? "" : "s"}.`
+          : "No hubo reemplazos nuevos; la edición se guardó.",
     },
     onboarding: {
       title: "Configuración",
-      headline: "Configura dicta",
+      headline: "Configura Dicta",
       subtitle: "Autoriza dos permisos de macOS y elige un modelo Whisper local.",
       permissionsSection: "Permisos",
       microphoneHint: "Captura audio local mientras dictas.",
@@ -561,7 +787,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       testAria: "Campo de prueba de dictado",
       readyFooter: "Todo listo para dictar en cualquier aplicación.",
       incompleteFooter: "Puedes completar los pasos restantes desde Ajustes.",
-      startButton: "Empezar a usar dicta",
+      startButton: "Empezar a usar Dicta",
       continueButton: "Continuar a Ajustes",
     },
     hud: {
@@ -572,11 +798,44 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       pastedMs: (ms) => `Pegado · ${ms} ms`,
       copied: "Copiado al portapapeles",
       copiedNoAccessibility: "Copiado · activa Accesibilidad",
+      copiedNoField: "Copiado · sin campo activo",
+      readyReturnToField: "Listo · Volvé al campo (⌘V)",
       errorFallback: "Error en dictado",
       micPermissionRequired: "Falta permiso de Micrófono",
       modelMissing: "Falta modelo Whisper",
       sttTimeout: "Tiempo de espera agotado",
-      minimalBarAria: (cap) => `dicta listo (${cap})`,
+      minimalBarAria: (cap) => `Dicta listo (${cap})`,
+    },
+    about: {
+      tagline: "Dictado local push-to-talk para macOS Apple Silicon.",
+      creatorSection: "Creado por",
+      creatorFooter: "Diseñado y desarrollado de forma independiente bajo la marca personal dotfn.",
+      location: "Mar del Plata, Argentina",
+      role: "Full Stack Engineer · Diseño, código e IA",
+      bio: "Diseño y programo productos digitales de punta a punta, sin intermediarios. Foco en software nativo, interfaces cuidadas e IA local-first.",
+      websiteLabel: "dotfn.dev",
+      emailLabel: "Email",
+      detailsSection: "Detalles",
+      updatesLabel: "Actualizaciones",
+      checkUpdates: "Buscar actualizaciones",
+      checkingUpdates: "Buscando…",
+      upToDate: "Al día",
+      updateAvailable: (v) => `v${v} disponible`,
+      installUpdate: (v) => `Instalar v${v}`,
+      installingUpdate: "Instalando…",
+      copyBrewUpgrade: "Copiar brew upgrade",
+      channelLabels: {
+        homebrew: "Homebrew",
+        direct: "DMG directo",
+        dev: "Build local",
+      },
+      installSourceLabel: "Origen de instalación",
+      privacyLabel: "Privacidad",
+      privacyValue: "100 % local · Sin audio en disco ni nube",
+      engineLabel: "Motor",
+      engineValue: "whisper.cpp + llama.cpp (Metal)",
+      stackLabel: "Construido con",
+      stackValue: "Tauri 2 · Rust · React",
     },
   },
 };

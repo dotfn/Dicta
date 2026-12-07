@@ -1,0 +1,184 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos-arm64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Install CMake
+        run: brew install cmake
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Dicta.app (Apple Silicon)
+        env:
+          CI: "true"
+        run: pnpm tauri build --bundles app --target aarch64-apple-darwin
+
+      - name: Ad-hoc sign Dicta.app with entitlements
+        run: |
+          APP="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Dicta.app"
+          xattr -cr "$APP"
+          codesign --force --deep --options runtime --timestamp=none \
+            --entitlements src-tauri/Entitlements.plist \
+            --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Package DMG and signed Tauri updater archive
+        id: pkg
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          APP_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/macos"
+          OUT_DIR="release-artifacts"
+          mkdir -p "$OUT_DIR"
+
+          # 1. Create clean drag-to-Applications DMG
+          STAGE="$(mktemp -d)"
+          cp -R "$APP_DIR/Dicta.app" "$STAGE/Dicta.app"
+          ln -s /Applications "$STAGE/Applications"
+          DMG_NAME="Dicta_${VERSION}_aarch64.dmg"
+          hdiutil create -volname "Dicta" -srcfolder "$STAGE" -ov -format UDZO "$OUT_DIR/$DMG_NAME"
+          rm -rf "$STAGE"
+
+          DMG_SHA256="$(shasum -a 256 "$OUT_DIR/$DMG_NAME" | awk '{print $1}')"
+          echo "dmg_name=${DMG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "dmg_sha256=${DMG_SHA256}" >> "$GITHUB_OUTPUT"
+
+          # 2. Create updater .app.tar.gz + Ed25519 signature + latest.json
+          TAR_NAME="Dicta.app.tar.gz"
+          tar -czf "$OUT_DIR/$TAR_NAME" -C "$APP_DIR" Dicta.app
+
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            pnpm tauri signer sign --app-version "$VERSION" "$OUT_DIR/$TAR_NAME"
+            SIG_CONTENT="$(cat "$OUT_DIR/${TAR_NAME}.sig")"
+            PUB_DATE="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            VERSION="$VERSION" TAG="$TAG" PUB_DATE="$PUB_DATE" SIG_CONTENT="$SIG_CONTENT" TAR_NAME="$TAR_NAME" node -e '
+              const fs = require("fs");
+              const data = {
+                version: process.env.VERSION,
+                notes: "Dicta " + process.env.TAG,
+                pub_date: process.env.PUB_DATE,
+                platforms: {
+                  "darwin-aarch64": {
+                    signature: process.env.SIG_CONTENT,
+                    url: `https://github.com/dotfn/Dicta/releases/download/${process.env.TAG}/${process.env.TAR_NAME}`
+                  }
+                }
+              };
+              fs.writeFileSync("release-artifacts/latest.json", JSON.stringify(data, null, 2));
+            '
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-artifacts/* --clobber
+          else
+            gh release create "$TAG" release-artifacts/* \
+              --title "Dicta ${TAG}" \
+              --generate-notes
+          fi
+
+      - name: Update Homebrew Cask in dotfn/homebrew-tap
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          DMG_SHA256: ${{ steps.pkg.outputs.dmg_sha256 }}
+          DMG_NAME: ${{ steps.pkg.outputs.dmg_name }}
+        run: |
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/dotfn/homebrew-tap.git" /tmp/homebrew-tap
+          mkdir -p /tmp/homebrew-tap/Casks
+          cat <<EOF > /tmp/homebrew-tap/Casks/dicta.rb
+          cask "dicta" do
+            version "${VERSION}"
+            sha256 "${DMG_SHA256}"
+
+            url "https://github.com/dotfn/Dicta/releases/download/v#{version}/Dicta_#{version}_aarch64.dmg",
+                verified: "github.com/dotfn/Dicta/"
+            name "Dicta"
+            desc "Local push-to-talk dictation for macOS Apple Silicon"
+            homepage "https://github.com/dotfn/Dicta"
+
+            depends_on macos: ">= :sonoma"
+            depends_on arch: :arm64
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            app "Dicta.app"
+
+            postflight_steps do
+              run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Dicta.app"]
+            end
+
+            zap trash: [
+              "~/Library/Application Support/ai.dotfn.dicta",
+              "~/Library/Caches/ai.dotfn.dicta",
+              "~/Library/Logs/ai.dotfn.dicta",
+              "~/Library/WebKit/ai.dotfn.dicta",
+              "~/Library/Saved Application State/ai.dotfn.dicta.savedState",
+            ]
+
+            caveats <<~EOS
+              Dicta requires Microphone and Accessibility permissions to listen for the global shortcut and paste at your cursor.
+              Because Dicta is ad-hoc signed, macOS may ask you to re-enable Accessibility once after upgrading.
+            EOS
+          end
+          EOF
+          cd /tmp/homebrew-tap
+          git config user.name "dotfn-bot"
+          git config user.email "dotfn.contact@gmail.com"
+          git add Casks/dicta.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(cask): update dicta to v${VERSION}"
+            git push origin main
+          fi

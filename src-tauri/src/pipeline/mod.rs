@@ -1,6 +1,9 @@
 pub mod capture;
 pub mod cleanup;
+pub mod external_llm;
 pub mod inject;
+pub mod learning;
+pub mod local_llm;
 pub mod stt;
 
 use crate::config::{HudIdleMode, ResolvedUiLanguage};
