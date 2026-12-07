@@ -116,7 +116,7 @@ export function CraftBento({ locale }: CraftBentoProps) {
               <span className="l-orbit__chip l-orbit__chip--2">EN</span>
               <span className="l-orbit__chip l-orbit__chip--3">Metal</span>
               <span className="l-orbit__chip l-orbit__chip--4">GGUF</span>
-              <span className="l-orbit__chip l-orbit__chip--5">fn</span>
+              <span className="l-orbit__chip l-orbit__chip--5">Brew</span>
               <span className="l-orbit__chip l-orbit__chip--6">⌘V</span>
             </div>
           </div>
@@ -142,14 +142,14 @@ export function CraftBento({ locale }: CraftBentoProps) {
                 <li className="l-disk-item">
                   <span className="l-disk-item__name">
                     <FileAudio size={14} strokeWidth={2} aria-hidden="true" />
-                    <span>ggml-small.bin</span>
+                    <span>ggml-large-v3-turbo.bin</span>
                   </span>
-                  <span className="l-disk-item__size">488 MB</span>
+                  <span className="l-disk-item__size">574 MB</span>
                 </li>
                 <li className="l-disk-item">
                   <span className="l-disk-item__name">
                     <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
-                    <span>cleanup-local.gguf</span>
+                    <span>qwen2.5-1.5b-q4.gguf</span>
                   </span>
                   <span className="l-disk-item__size">In-app</span>
                 </li>

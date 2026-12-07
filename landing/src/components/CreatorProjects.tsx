@@ -16,21 +16,14 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
 
   return (
     <div className="l-creator">
-      {/* Creator identity card: single DotfnMark (no redundant "dotfn" text next to •fn) */}
+      {/* Creator identity card: crisp dark DotfnMark squircle (no avatar photo) */}
       <div className="l-creator-head">
         <div className="l-creator-profile">
-          <img
-            src="/media/dotfn/nicolas-avatar.jpg"
-            alt="Nicolás Jiménez (dotfn)"
-            width={56}
-            height={56}
-            className="l-creator-avatar"
-          />
+          <span className="l-creator-squircle" aria-label="dotfn">
+            <DotfnMark size={14} />
+          </span>
           <div className="l-creator-meta">
             <div className="l-creator-name-row">
-              <span className="l-creator-badge" aria-label="dotfn">
-                <DotfnMark size={22} />
-              </span>
               <span className="l-creator-fullname">Nicolás Jiménez</span>
               <span className="l-creator-loc">{t.location}</span>
             </div>

@@ -210,6 +210,52 @@ function capitalizeFirst(s: string): string {
   return chars[0]!.toUpperCase() + chars.slice(1).join("");
 }
 
+const RE_SPANISH_CUE =
+  /[áéíóúñü¿¡]|\b(?:qu[eé]|cu[aá]l(?:es)?|c[oó]mo|d[oó]nde|cu[aá]ndo|qui[eé]n(?:es)?|cu[aá]nt[oa]s?|por\s+qu[eé]|para\s+qu[eé]|est[aá]s?|pod[eé]s|puedes|vamos|ten[eé]s|tienes|quer[eé]s|quieres|genial|gracias)\b/i;
+
+/**
+ * Deterministic <1 ms punctuation polish matching `polish_punctuation` in cleanup.rs:
+ * removes collisions (`?.`, `!.`, `..`) and balances opening `¿`/`¡` on Spanish questions/exclamations.
+ */
+export function polishPunctuation(text: string): string {
+  let out = text.trim();
+  if (!out) return "";
+
+  out = out
+    .replace(/\?\./g, "?")
+    .replace(/!\./g, "!")
+    .replace(/,\./g, ".")
+    .replace(/\.,/g, ".")
+    .replace(/\s+([,.;:!?])/g, "$1");
+
+  if (!out.includes("...")) {
+    while (out.includes("..")) {
+      out = out.replace(/\.\./g, ".");
+    }
+  }
+
+  // Balance single-clause Spanish questions/exclamations missing opening ¿ or ¡
+  if (out.endsWith("?") && !out.includes("¿") && RE_SPANISH_CUE.test(out)) {
+    const lastSep = Math.max(out.lastIndexOf(". "), out.lastIndexOf("! "));
+    if (lastSep >= 0) {
+      const splitAt = lastSep + 2;
+      out = `${out.slice(0, splitAt)}¿${out.slice(splitAt)}`;
+    } else {
+      out = `¿${out}`;
+    }
+  } else if (out.endsWith("!") && !out.includes("¡") && RE_SPANISH_CUE.test(out)) {
+    const lastSep = Math.max(out.lastIndexOf(". "), out.lastIndexOf("? "));
+    if (lastSep >= 0) {
+      const splitAt = lastSep + 2;
+      out = `${out.slice(0, splitAt)}¡${out.slice(splitAt)}`;
+    } else {
+      out = `¡${out}`;
+    }
+  }
+
+  return normalizeSentenceSpacing(out);
+}
+
 /**
  * Deterministic, zero-latency ES/EN filler stripper from cleanup.rs.
  * Conservative by design so real words (like meaningful "este") are preserved.
@@ -234,7 +280,7 @@ export function cleanDeterministic(raw: string): string {
     return normalizeSentenceSpacing(raw.trim());
   }
 
-  return capitalizeFirst(out);
+  return polishPunctuation(capitalizeFirst(out));
 }
 
 /**
@@ -461,7 +507,7 @@ export function runCleanupPipeline(
     .replace(RE_SPACE_PUNCT, "$1")
     .replace(RE_MULTI_SPACE, " ")
     .replace(/^[\s,]+|[\s,]+$/g, "");
-  candidate = capitalizeFirst(normalizeSentenceSpacing(candidate));
+  candidate = polishPunctuation(capitalizeFirst(normalizeSentenceSpacing(candidate)));
 
   if (!RE_ALNUM.test(candidate)) {
     return {

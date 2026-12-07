@@ -1,15 +1,17 @@
 interface DotfnMarkProps {
+  /** Height in px; width scales cleanly at 2:1 to match the cropped mark bounds. */
   size?: number;
   className?: string;
 }
 
-/** Official dotfn vector mark (dot + fn in Urbanist 600 proportions from dotfn.dev/favicon.svg). */
-export function DotfnMark({ size = 24, className = "" }: DotfnMarkProps) {
+/** Official dotfn vector mark (dot + fn in Urbanist 600 proportions, tightly cropped 2:1). */
+export function DotfnMark({ size = 14, className = "" }: DotfnMarkProps) {
+  const width = Math.round(size * 2);
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 64 64"
-      width={size}
+      viewBox="6 18 52 26"
+      width={width}
       height={size}
       className={className}
       aria-hidden="true"

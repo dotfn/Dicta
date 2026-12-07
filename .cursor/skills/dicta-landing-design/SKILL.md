@@ -3,34 +3,34 @@ name: dicta-landing-design
 description: Sistema de diseño de la landing page de marketing de dicta (`landing/`). Úsalo al crear o editar cualquier pantalla, sección o componente bajo `landing/`, al elegir colores, tipografía, espaciado, radios, profundidad 3D, transiciones o animaciones en la web de marketing, y antes de dar por terminada cualquier vista. La skill de la app (`.claude/skills/dicta-design/SKILL.md`) gobierna el chrome nativo del producto; esta skill gobierna la web de marketing y prevalece sobre `dotfn-taste` cuando discrepan.
 ---
 
-# dicta — diseño de la landing de marketing
+# Dicta — diseño de la landing de marketing
 
-Fuente de los valores: captura real de referencia de `affectui.com` (`--dark-btn-*`, `--shadow-card`, `--shadow-pop`, `--ease-out`, `--rc-ease`, `@keyframes lp-rise`), identidad real del creador **Nicolás Jiménez (`dotfn`)** desde `dotfn.dev`, capturas reales 2x de la app de escritorio (`General` y `Modelos`, claro y oscuro, ES y EN) y [`.claude/skills/dicta-design/SKILL.md`](../../../.claude/skills/dicta-design/SKILL.md).
+Fuente de los valores: captura real de referencia de `affectui.com` (`--dark-btn-*`, `--shadow-card`, `--shadow-pop`, `--ease-out`, `--rc-ease`, `@keyframes lp-rise`), identidad real del creador **Nicolás Jiménez (`dotfn`)** desde `dotfn.dev`, capturas reales 2x de la app de escritorio (`General`, `Modelos` y `Limpieza`, claro y oscuro, ES y EN) y [`.claude/skills/dicta-design/SKILL.md`](../../../.claude/skills/dicta-design/SKILL.md).
 
 ## 1. Superficies
 
 Una sola página bilingüe (**Español** e **English**) con lenguaje de galería arquitectónica blanca de alta precisión (inspirada en `affectui.com`) + profundidad 3D macOS Tahoe + ecosistema **dotfn**:
 
-1. **Header translúcido (`64px`)**: marca `dicta` (ícono + wordmark) + sello discreto `por dotfn` con el logo SVG real de `dotfn` a la izquierda; navegación anclada (`App`, `Arquitectura`, `Modelos`, `Proyectos`) en el centro; selector `ES / EN` + botón oscuro maquinado `Acceso Mac` a la derecha.
+1. **Header translúcido (`64px`)**: marca `Dicta` (ícono + wordmark) + sello discreto con el logo SVG real de `dotfn` (`2:1` ajustado) a la izquierda; navegación anclada (`Arquitectura`, `App nativa`, `Modelos`, `Proyectos`) en el centro; selector `ES / EN` + botón oscuro maquinado `Instalar` a la derecha.
 2. **Hero arquitectónico centrado + espacio vivo 3D (`#top`)**:
    - Composición centrada (`max-width: 1080px`) con entrada escalonada `lp-rise` (blur `4px` → nítido + `translateY(10px → 0)`), flanqueada en escritorio por fragmentos sutiles y traslúcidos del producto en los márgenes que se disuelven hacia blanco.
-   - Sello interactivo de lanzamiento + H1 en peso `500` con tracking cerrado (`-0.035em`) + línea de soporte + par de botones (`machined dark primary` + `soft neutral secondary`).
-   - Directamente debajo, en el primer plano del hero: el **espacio interactivo 3D de `dicta`** (`LiveDictaWorkspace` dentro de `SpatialStage`), con nota editable, controles reales de limpieza y reposo, cápsula oscura del HUD en `translateZ(56px)`, tecla física 3D `fn / 🌐` y voz a texto real en el navegador con **`runonweb/stt`** (`onnx-community/whisper-tiny`, WebGPU/WASM). Nunca se etiqueta como "demo".
+   - Sello interactivo de versión (`Dicta · v0.1.0 · macOS 14+ Apple Silicon · Apache-2.0`) + H1 en peso `500` con tracking cerrado (`-0.035em`) + línea de soporte + par de botones (`Descargar v0.1.0 (.dmg)` maquinado + `Ver en GitHub` suave) + barra copiable de Homebrew (`brew install --cask dotfn/tap/dicta`).
+   - Directamente debajo, en el primer plano del hero: el **espacio interactivo 3D de `Dicta`** (`LiveDictaWorkspace` dentro de `SpatialStage`), con nota editable, controles reales de limpieza y reposo, cápsula oscura del HUD en `translateZ(56px)`, tecla física 3D `fn / 🌐` y voz a texto real en el navegador con **`runonweb/stt`** (`WebGPU/WASM`). Nunca se etiqueta como "demo".
 3. **Grilla Bento interactiva (`#craft`)** (inspirada en la galería de tarjetas con `inset` de `affectui.com`):
    - **Fila superior (2 tarjetas amplias)**:
-     - Izquierda: **Flujo Push-to-Talk vivo** (escena interactiva animada `fn` → waveform → `Metal ~200 ms` → `⌘V` pegado).
-     - Derecha: **Ecosistema orbital** (anillos concéntricos finos con el ícono de `dicta` al centro y nodos `ES`, `EN`, `Metal`, `GGUF`, `fn`, `⌘V` orbitando suavemente).
+     - Izquierda: **Flujo Push-to-Talk vivo** (escena interactiva animada `Captura` → `Metal` → `Limpieza` → `Anclaje`).
+     - Derecha: **Ecosistema orbital** (anillos concéntricos finos con el ícono de `Dicta` al centro y nodos `ES`, `EN`, `Metal`, `GGUF`, `Brew`, `⌘V`).
    - **Fila inferior (3 tarjetas)**:
-     - **100 % en tu disco**: vista limpia del directorio `~/Library/Application Support/ai.dotfn.dicta/models/` con pesos reales en `tabular-nums`.
+     - **100 % en tu disco**: vista limpia del directorio `ai.dotfn.dicta / models` con pesos reales en `tabular-nums`.
      - **Controles reales de limpieza y atajo**: switches y selector interactivo que transforman una frase real dentro de la tarjeta al instante.
      - **Claro y oscuro nativo**: interruptor interactivo en la esquina superior derecha que alterna con transición suave la vista interna entre modo claro y oscuro de macOS Tahoe.
-4. **App nativa en 3D (`#app`)**: explorador interactivo de capturas reales 2x (`General` / `Modelos` × `Claro` / `Oscuro`) montado en `SpatialStage` con inclinación ligada al scroll y brillo especular.
-5. **Modelos locales (`#models`)**: lista agrupada estilo Ajustes del Sistema de macOS con el catálogo real (`Base 148 MB`, `Small 488 MB` recomendado, `Large v3 Turbo 574 MB`, `GGUF in-app`, `.bin` propio) + nota técnica diferenciando `runonweb` en navegador frente a `whisper.cpp` nativo en Metal.
+4. **App nativa en 3D (`#app`)**: explorador interactivo de capturas reales 2x (`General` / `Modelos` / `Limpieza` × `Claro` / `Oscuro`) montado en `SpatialStage` con inclinación ligada al scroll y brillo especular.
+5. **Modelos locales (`#models`)**: lista agrupada estilo Ajustes del Sistema de macOS con el catálogo real (`Base 148 MB`, `Small 488 MB` recomendado, `Large v3 Turbo 574 MB`, `Qwen2.5 0.5B / 1.5B GGUF`, `Servidor externo o solo reglas 0 MB`) + nota técnica diferenciando `runonweb` en navegador frente a `whisper.cpp` nativo en Metal.
 6. **Creador y ecosistema dotfn (`#creator`)**:
-   - Encabezado con el **logo vectorial real de `dotfn`**, avatar y bio real de **Nicolás Jiménez (`dotfn`, Mar del Plata, Argentina)** + enlaces directos (`dotfn.dev`, GitHub, X, LinkedIn).
-   - **Acordeón horizontal expandible** (inspirado en las tarjetas `--rc-*` de `affectui.com` con curva `cubic-bezier(0.45, 0, 0.2, 1)`): muestra los productos reales ya publicados por Nicolás (`lumus-control`, `dotphin`, `brewmenu`, `BondiMDP`, `dotfn-macroblank`) con sus íconos reales, métricas/pruebas y enlaces directos a sus webs y casos de estudio.
-7. **CTA final luminoso (`#access`)**: tarjeta de acceso anticipado para macOS Apple Silicon con cintas suaves de luz azul hielo en movimiento sutil (inspiradas en `--lp-cta-*`, adaptadas a la paleta fría de macOS Tahoe), formulario validado + mail directo real `dotfn.contact@gmail.com`.
-8. **Footer arquitectónico multi-columna**: logo `dotfn` + firma de Nicolás Jiménez a la izquierda; columnas limpias de `dicta`, `Proyectos` y `Creador` a la derecha.
+   - Encabezado con el **squircle oscuro `48×48` con `DotfnMark`** (sin foto personal) y bio real de **Nicolás Jiménez (`dotfn`, Mar del Plata, Argentina)** + enlaces directos (`dotfn.dev`, LinkedIn, GitHub, X).
+   - **Acordeón horizontal expandible** (inspirado en las tarjetas `--rc-*` de `affectui.com` con curva `cubic-bezier(0.45, 0, 0.2, 1)`): muestra las apps de escritorio publicadas por Nicolás (`lumus-control`, `dotphin`, `brewmenu`) con sus íconos reales, métricas/pruebas y enlaces directos.
+7. **CTA final luminoso (`#install`)**: tarjeta de instalación real para macOS Apple Silicon con cintas suaves de luz azul hielo en movimiento sutil, comando copiable de Homebrew (`brew install --cask dotfn/tap/dicta`), descarga directa del `.dmg` de GitHub Releases, enlace al repositorio `dotfn/Dicta` (Apache-2.0) y mail directo `dotfn.contact@gmail.com`.
+8. **Footer arquitectónico multi-columna**: logo `Dicta × •fn` + firma de Nicolás Jiménez a la izquierda; columnas limpias de `Dicta`, `Proyectos` y `Creador` a la derecha.
 
 ## 2. Gesto propio
 

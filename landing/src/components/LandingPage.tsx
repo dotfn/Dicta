@@ -1,20 +1,22 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  AppWindow,
-  Bell,
-  CheckCircle2,
+  ArrowUpRight,
+  Check,
+  Copy,
   Cpu,
+  Download,
   FileText,
-  FolderOpen,
   Gauge,
   Globe,
   Mail,
   Moon,
+  Server,
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Terminal,
   Zap,
 } from "lucide-react";
 import {
@@ -30,21 +32,24 @@ import { LiveDictaWorkspace } from "@/components/LiveDictaWorkspace";
 import { Reveal } from "@/components/Reveal";
 import { SpatialStage } from "@/components/SpatialStage";
 import { COPY, detectLocale, type Locale } from "@/lib/i18n";
+import {
+  BREW_INSTALL_CMD,
+  DMG_DOWNLOAD_URL,
+  LICENSE_URL,
+  RELEASES_URL,
+  REPO_URL,
+  TAP_URL,
+} from "@/lib/release";
 
 const LOCALE_STORAGE_KEY = "dicta-landing-locale";
-const WAITLIST_STORAGE_KEY = "dicta-landing-waitlist";
 
-function isValidEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
-}
+type AppView = "general" | "models" | "cleanup";
 
 export function LandingPage() {
   const [locale, setLocale] = useState<Locale>("es");
-  const [appView, setAppView] = useState<"general" | "models">("general");
+  const [appView, setAppView] = useState<AppView>("general");
   const [appTheme, setAppTheme] = useState<"light" | "dark">("light");
-  const [email, setEmail] = useState("");
-  const [formState, setFormState] = useState<"idle" | "error" | "saved">("idle");
-  const emailInputRef = useRef<HTMLInputElement>(null);
+  const [brewCopied, setBrewCopied] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -80,42 +85,63 @@ export function LandingPage() {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
   };
 
-  const handleJumpToAccess = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
-    const target = document.getElementById("access");
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
-    window.setTimeout(() => {
-      emailInputRef.current?.focus({ preventScroll: true });
-    }, 250);
-  };
-
-  const handleWaitlistSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const trimmed = email.trim();
-    if (!isValidEmail(trimmed)) {
-      setFormState("error");
-      emailInputRef.current?.focus();
-      return;
-    }
-
+  const handleCopyBrew = async () => {
     try {
-      const existing = JSON.parse(
-        window.localStorage.getItem(WAITLIST_STORAGE_KEY) || "[]",
-      ) as string[];
-      if (!existing.includes(trimmed)) {
-        window.localStorage.setItem(
-          WAITLIST_STORAGE_KEY,
-          JSON.stringify([...existing, trimmed]),
-        );
-      }
+      await navigator.clipboard.writeText(BREW_INSTALL_CMD);
+      setBrewCopied(true);
+      window.setTimeout(() => setBrewCopied(false), 1800);
     } catch {
-      // Local storage is optional; still show confirmation state.
+      // Clipboard may be unavailable in restricted contexts.
     }
-
-    setFormState("saved");
   };
 
   const dotfnHome = locale === "es" ? "https://dotfn.dev" : "https://dotfn.dev/en";
+
+  const showcaseSlides = [
+    {
+      view: "general" as const,
+      theme: "light" as const,
+      src: `/media/app-general-${locale}.png`,
+      alt: t.showcase.altGeneral,
+    },
+    {
+      view: "general" as const,
+      theme: "dark" as const,
+      src: `/media/app-general-${locale}-dark.png`,
+      alt: t.showcase.altGeneral,
+    },
+    {
+      view: "models" as const,
+      theme: "light" as const,
+      src: `/media/app-models-${locale}.png`,
+      alt: t.showcase.altModels,
+    },
+    {
+      view: "models" as const,
+      theme: "dark" as const,
+      src: `/media/app-models-${locale}-dark.png`,
+      alt: t.showcase.altModels,
+    },
+    {
+      view: "cleanup" as const,
+      theme: "light" as const,
+      src: `/media/app-cleanup-${locale}.png`,
+      alt: t.showcase.altCleanup,
+    },
+    {
+      view: "cleanup" as const,
+      theme: "dark" as const,
+      src: `/media/app-cleanup-${locale}-dark.png`,
+      alt: t.showcase.altCleanup,
+    },
+  ];
+
+  const showcaseCaption =
+    appView === "general"
+      ? t.showcase.captionGeneral
+      : appView === "models"
+        ? t.showcase.captionModels
+        : t.showcase.captionCleanup;
 
   return (
     <div id="top" className="l-page">
@@ -135,7 +161,7 @@ export function LandingPage() {
                 height={28}
                 className="l-brand__icon"
               />
-              <span className="l-brand__name">dicta</span>
+              <span className="l-brand__name">Dicta</span>
             </a>
 
             <a
@@ -146,7 +172,7 @@ export function LandingPage() {
               aria-label="dotfn.dev"
               title="dotfn.dev"
             >
-              <DotfnMark size={24} />
+              <DotfnMark size={13} />
             </a>
           </div>
 
@@ -189,13 +215,9 @@ export function LandingPage() {
               </button>
             </div>
 
-            <a
-              href="#access"
-              onClick={handleJumpToAccess}
-              className="l-btn l-btn--dark l-btn--nav"
-            >
+            <a href="#install" className="l-btn l-btn--dark l-btn--nav">
               <AppleIcon size={14} />
-              <span>{t.nav.accessCta}</span>
+              <span>{t.nav.installCta}</span>
             </a>
           </div>
         </div>
@@ -211,23 +233,25 @@ export function LandingPage() {
               <span className="l-ambient-card__text">fn · 16 kHz CoreAudio</span>
             </div>
             <div className="l-ambient-card l-ambient-card--offset">
-              <span className="l-ambient-card__text">whisper.cpp · Metal ~200 ms</span>
+              <span className="l-ambient-card__text">whisper.cpp · Metal ~340 ms</span>
             </div>
           </div>
 
           <div className="l-hero-ambient l-hero-ambient--right" aria-hidden="true">
             <div className="l-ambient-card">
-              <span className="l-ambient-card__text">GGUF local · 0 KB cloud</span>
+              <span className="l-ambient-card__text">GGUF / BYOM · 0 KB cloud</span>
             </div>
             <div className="l-ambient-card l-ambient-card--offset">
-              <span className="l-ambient-card__text">⌘V · Clipboard restored</span>
+              <span className="l-ambient-card__text">⌘V · Target Anchor</span>
             </div>
           </div>
 
           <div className="l-container l-hero__center">
             <div className="l-hero__intro">
               <a
-                href="#creator"
+                href={RELEASES_URL}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="l-hero-pill l-rise"
                 style={{ "--rise-delay": "0ms" } as React.CSSProperties}
               >
@@ -238,12 +262,12 @@ export function LandingPage() {
                   height={20}
                   className="l-hero-pill__icon"
                 />
-                <span className="l-hero-pill__brand">dicta</span>
+                <span className="l-hero-pill__brand">Dicta</span>
                 <span className="l-hero-pill__sep" aria-hidden="true">·</span>
                 <span>{t.hero.pillLead}</span>
                 <span className="l-hero-pill__sep l-hero-pill__sep--hide-sm" aria-hidden="true">·</span>
                 <span className="l-hero-pill__dotfn" aria-label="dotfn">
-                  <DotfnMark size={20} />
+                  <DotfnMark size={12} />
                 </span>
               </a>
 
@@ -266,26 +290,42 @@ export function LandingPage() {
                 className="l-hero__cta-row l-rise"
                 style={{ "--rise-delay": "200ms" } as React.CSSProperties}
               >
-                <a
-                  href="#access"
-                  onClick={handleJumpToAccess}
-                  className="l-btn l-btn--dark"
-                >
-                  <Bell size={15} strokeWidth={2} aria-hidden="true" />
+                <a href={DMG_DOWNLOAD_URL} className="l-btn l-btn--dark">
+                  <Download size={15} strokeWidth={2} aria-hidden="true" />
                   <span>{t.hero.primaryCta}</span>
                 </a>
-                <a href="#app" className="l-btn l-btn--soft">
-                  <AppWindow size={15} strokeWidth={2} aria-hidden="true" />
+                <a
+                  href={REPO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="l-btn l-btn--soft"
+                >
+                  <GithubIcon size={15} />
                   <span>{t.hero.secondaryCta}</span>
+                  <ArrowUpRight size={14} strokeWidth={2} className="l-ext-arrow" aria-hidden="true" />
                 </a>
               </div>
 
-              <p
-                className="l-hero__status l-rise"
+              <div
+                className="l-brew-pill l-rise"
                 style={{ "--rise-delay": "240ms" } as React.CSSProperties}
               >
-                {t.hero.statusNote}
-              </p>
+                <Terminal size={14} strokeWidth={2} className="l-brew-pill__icon" aria-hidden="true" />
+                <code className="l-brew-pill__code">{BREW_INSTALL_CMD}</code>
+                <button
+                  type="button"
+                  className={`l-brew-pill__copy ${brewCopied ? "is-copied" : ""}`}
+                  onClick={handleCopyBrew}
+                  aria-label={t.hero.brewCopyAria}
+                >
+                  {brewCopied ? (
+                    <Check size={14} strokeWidth={2.4} aria-hidden="true" />
+                  ) : (
+                    <Copy size={14} strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{brewCopied ? t.hero.brewCopied : t.hero.brewCopy}</span>
+                </button>
+              </div>
             </div>
 
             <div
@@ -315,7 +355,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 3. Real macOS native app showcase with 3D perspective & Light/Dark + General/Models switch */}
+        {/* 3. Real macOS native app showcase with 3D perspective & Light/Dark + General/Models/Cleanup switch */}
         <section id="app" className="l-section" aria-labelledby="app-heading">
           <div className="l-container">
             <Reveal>
@@ -350,6 +390,15 @@ export function LandingPage() {
                     >
                       <Cpu size={14} strokeWidth={2} aria-hidden="true" />
                       <span>{t.showcase.modelsTab}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="l-segmented__btn"
+                      aria-pressed={appView === "cleanup"}
+                      onClick={() => setAppView("cleanup")}
+                    >
+                      <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
+                      <span>{t.showcase.cleanupTab}</span>
                     </button>
                   </div>
 
@@ -393,34 +442,7 @@ export function LandingPage() {
                   >
                     <div className="l-spatial__glare" aria-hidden="true" />
                     <div className="l-showcase-layers">
-                      {(
-                        [
-                          {
-                            view: "general" as const,
-                            theme: "light" as const,
-                            src: `/media/app-general-${locale}.png`,
-                            alt: t.showcase.altGeneral,
-                          },
-                          {
-                            view: "general" as const,
-                            theme: "dark" as const,
-                            src: `/media/app-general-${locale}-dark.png`,
-                            alt: t.showcase.altGeneral,
-                          },
-                          {
-                            view: "models" as const,
-                            theme: "light" as const,
-                            src: `/media/app-models-${locale}.png`,
-                            alt: t.showcase.altModels,
-                          },
-                          {
-                            view: "models" as const,
-                            theme: "dark" as const,
-                            src: `/media/app-models-${locale}-dark.png`,
-                            alt: t.showcase.altModels,
-                          },
-                        ]
-                      ).map((slide) => {
+                      {showcaseSlides.map((slide) => {
                         const active =
                           slide.view === appView && slide.theme === appTheme;
                         return (
@@ -441,15 +463,11 @@ export function LandingPage() {
               </div>
             </Reveal>
 
-            <p className="l-showcase-caption">
-              {appView === "general"
-                ? t.showcase.captionGeneral
-                : t.showcase.captionModels}
-            </p>
+            <p className="l-showcase-caption">{showcaseCaption}</p>
           </div>
         </section>
 
-        {/* 4. Local models catalog */}
+        {/* 4. Local models & BYOM engines catalog */}
         <section id="models" className="l-section" aria-labelledby="models-heading">
           <div className="l-container">
             <Reveal>
@@ -479,7 +497,7 @@ export function LandingPage() {
                               ? Gauge
                               : idx === 3
                                 ? Sparkles
-                                : FolderOpen;
+                                : Server;
                       return (
                         <div key={model.name} className="l-model-row">
                           <div className="l-model-row__lead">
@@ -535,11 +553,11 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 6. Luminous Closing CTA Card (drifting sky-ice ribbons + honest early access) */}
+        {/* 6. Luminous Closing Install Card (real Homebrew + DMG + Apache-2.0 Open Source) */}
         <section
-          id="access"
+          id="install"
           className="l-section l-section--last"
-          aria-labelledby="access-heading"
+          aria-labelledby="install-heading"
         >
           <div className="l-container">
             <Reveal>
@@ -549,88 +567,77 @@ export function LandingPage() {
 
                 <div className="l-access-panel__inner">
                   <div className="l-access-panel__copy">
-                    <h2 id="access-heading" className="l-section__title">
-                      {t.access.heading}
+                    <h2 id="install-heading" className="l-section__title">
+                      {t.install.heading}
                     </h2>
-                    <p className="l-access-panel__body">{t.access.body}</p>
+                    <p className="l-access-panel__body">{t.install.body}</p>
                   </div>
 
-                  <form
-                    className="l-waitlist-form"
-                    onSubmit={handleWaitlistSubmit}
-                    noValidate
-                  >
-                    <label
-                      htmlFor="waitlist-email"
-                      className="l-waitlist-form__label"
-                    >
-                      {t.access.emailLabel}
-                    </label>
-                    <div className="l-waitlist-form__row">
-                      <input
-                        ref={emailInputRef}
-                        id="waitlist-email"
-                        name="email"
-                        type="email"
-                        autoComplete="email"
-                        inputMode="email"
-                        placeholder={t.access.emailPlaceholder}
-                        value={email}
-                        onChange={(event) => {
-                          setEmail(event.target.value);
-                          if (formState !== "idle") setFormState("idle");
-                        }}
-                        aria-invalid={formState === "error"}
-                        aria-describedby={
-                          formState === "error"
-                            ? "waitlist-error"
-                            : formState === "saved"
-                              ? "waitlist-saved"
-                              : undefined
-                        }
-                        className="l-input"
+                  <div className="l-install-card">
+                    <span className="l-install-card__label">{t.install.brewLabel}</span>
+                    <div className="l-install-cmd">
+                      <Terminal
+                        size={15}
+                        strokeWidth={2}
+                        className="l-install-cmd__icon"
+                        aria-hidden="true"
                       />
-                      <button type="submit" className="l-btn l-btn--dark">
-                        <Bell size={15} strokeWidth={2} aria-hidden="true" />
-                        <span>{t.access.submitLabel}</span>
+                      <code className="l-install-cmd__code">{BREW_INSTALL_CMD}</code>
+                      <button
+                        type="button"
+                        className={`l-install-cmd__copy ${brewCopied ? "is-copied" : ""}`}
+                        onClick={handleCopyBrew}
+                      >
+                        {brewCopied ? (
+                          <Check size={14} strokeWidth={2.4} aria-hidden="true" />
+                        ) : (
+                          <Copy size={14} strokeWidth={2} aria-hidden="true" />
+                        )}
+                        <span>{brewCopied ? t.install.copiedLabel : t.install.copyLabel}</span>
                       </button>
                     </div>
+                    <p className="l-install-card__note">{t.install.brewNote}</p>
+                  </div>
 
-                    {formState === "error" && (
-                      <p
-                        id="waitlist-error"
-                        role="alert"
-                        className="l-form-msg l-form-msg--error"
-                      >
-                        {t.access.errorInvalid}
-                      </p>
-                    )}
+                  <div className="l-install-actions">
+                    <a href={DMG_DOWNLOAD_URL} className="l-btn l-btn--dark">
+                      <Download size={15} strokeWidth={2} aria-hidden="true" />
+                      <span>{t.install.dmgCta}</span>
+                    </a>
+                    <a
+                      href={REPO_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="l-btn l-btn--soft"
+                    >
+                      <GithubIcon size={15} />
+                      <span>{t.install.githubCta}</span>
+                      <ArrowUpRight size={14} strokeWidth={2} className="l-ext-arrow" aria-hidden="true" />
+                    </a>
+                    <a
+                      href={RELEASES_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="l-btn l-btn--soft"
+                    >
+                      <FileText size={15} strokeWidth={2} aria-hidden="true" />
+                      <span>{t.install.releasesCta}</span>
+                      <ArrowUpRight size={14} strokeWidth={2} className="l-ext-arrow" aria-hidden="true" />
+                    </a>
+                  </div>
 
-                    {formState === "saved" && (
-                      <div
-                        id="waitlist-saved"
-                        role="status"
-                        className="l-form-msg l-form-msg--ok"
-                      >
-                        <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
-                        <div>
-                          <p className="l-form-msg__title">{t.access.successTitle}</p>
-                          <p className="l-form-msg__detail">{t.access.successBody}</p>
-                        </div>
-                      </div>
-                    )}
-                  </form>
+                  <p className="l-install-updates">{t.install.updatesNote}</p>
 
                   <div className="l-access-panel__meta">
                     <p className="l-access-panel__req">
                       <AppleIcon size={14} className="l-access-panel__apple" />
-                      <span>{t.access.requirements}</span>
+                      <span>{t.install.requirements}</span>
                     </p>
                     <p className="l-access-panel__mailto">
-                      <span>{t.access.mailtoLead}</span>
-                      <a href={t.access.mailtoHref} className="l-inline-link">
+                      <span>{t.install.mailtoLead}</span>
+                      <a href={t.install.mailtoHref} className="l-inline-link">
                         <Mail size={15} strokeWidth={2} aria-hidden="true" />
-                        <span>{t.access.mailtoLabel}</span>
+                        <span>{t.install.mailtoLabel}</span>
                       </a>
                     </p>
                   </div>
@@ -653,7 +660,7 @@ export function LandingPage() {
                 height={26}
                 className="l-brand__icon"
               />
-              <span className="l-footer__name">dicta</span>
+              <span className="l-footer__name">Dicta</span>
               <span className="l-footer__sep" aria-hidden="true">×</span>
               <a
                 href={dotfnHome}
@@ -663,7 +670,7 @@ export function LandingPage() {
                 aria-label="dotfn.dev"
                 title="dotfn.dev"
               >
-                <DotfnMark size={26} />
+                <DotfnMark size={14} />
               </a>
             </div>
             <p className="l-footer__tagline">{t.footer.tagline}</p>
@@ -673,17 +680,40 @@ export function LandingPage() {
           <div className="l-footer__cols">
             <div className="l-footer__col">
               <span className="l-footer__col-title">{t.footer.colProduct}</span>
-              <a href="#workspace" className="l-footer__link">
-                dicta
+              <a href="#install" className="l-footer__link">
+                {t.nav.installCta}
               </a>
-              <a href="#craft" className="l-footer__link">
-                {t.nav.links.craft}
+              <a
+                href={REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="l-footer__link"
+              >
+                GitHub (dotfn/Dicta)
               </a>
-              <a href="#app" className="l-footer__link">
-                {t.nav.links.app}
+              <a
+                href={RELEASES_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="l-footer__link"
+              >
+                {t.footer.releasesLink}
               </a>
-              <a href="#models" className="l-footer__link">
-                {t.nav.links.models}
+              <a
+                href={TAP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="l-footer__link"
+              >
+                {t.footer.tapLink}
+              </a>
+              <a
+                href={LICENSE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="l-footer__link"
+              >
+                {t.footer.licenseLink}
               </a>
             </div>
 

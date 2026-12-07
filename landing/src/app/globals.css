@@ -530,6 +530,8 @@ textarea {
 }
 
 .l-hero__intro {
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -609,9 +611,68 @@ textarea {
   gap: var(--sp-12);
 }
 
-.l-hero__status {
-  font-size: 14px;
+.l-brew-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-12);
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-16);
+  border-radius: 999px;
+  background: var(--l-panel);
+  border: 1px solid var(--l-border-strong);
+  box-shadow: var(--shadow-card);
+}
+
+.l-brew-pill__icon {
+  flex: none;
   color: var(--l-text-2);
+}
+
+.l-brew-pill__code {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--l-font-mono);
+  font-size: 14px;
+  color: var(--l-text);
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.l-brew-pill__code::-webkit-scrollbar {
+  display: none;
+}
+
+.l-brew-pill__copy {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-height: 36px;
+  padding: var(--sp-0) var(--sp-12);
+  border: none;
+  border-radius: 999px;
+  background: var(--l-surface);
+  color: var(--l-text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 180ms ease, color 180ms ease, transform 160ms var(--ease-out);
+}
+
+.l-brew-pill__copy:hover {
+  background: var(--l-surface-alt);
+}
+
+.l-brew-pill__copy:active {
+  transform: scale(0.97);
+}
+
+.l-brew-pill__copy.is-copied {
+  background: var(--l-green-soft);
+  color: var(--l-green);
 }
 
 .l-hero__stage-wrap {
@@ -2304,13 +2365,16 @@ textarea {
   flex: 1 1 380px;
 }
 
-.l-creator-avatar {
-  display: block;
-  width: 56px;
-  height: 56px;
-  border-radius: 999px;
-  object-fit: cover;
-  border: 1px solid var(--l-border-strong);
+.l-creator-squircle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--dark-btn-top) 0%, var(--dark-btn-bottom) 100%);
+  color: var(--dark-btn-text);
+  box-shadow: var(--dark-btn-shadow);
   flex: none;
 }
 
@@ -2678,70 +2742,103 @@ textarea {
   max-width: 56ch;
 }
 
-.l-waitlist-form {
+.l-install-card {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-8);
-  max-width: 520px;
+  gap: var(--sp-12);
+  max-width: 680px;
 }
 
-.l-waitlist-form__label {
+.l-install-card__label {
   font-size: 14px;
   font-weight: 600;
   color: var(--l-text);
 }
 
-.l-waitlist-form__row {
+.l-install-cmd {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: var(--sp-12);
+  min-height: 52px;
+  padding: var(--sp-6) var(--sp-6) var(--sp-6) var(--sp-16);
+  border-radius: 14px;
+  background: var(--l-bg);
+  border: 1px solid var(--l-control-border);
+  box-shadow: var(--shadow-card);
+  max-width: 100%;
+}
+
+.l-install-cmd__icon {
+  flex: none;
+  color: var(--l-text-2);
+}
+
+.l-install-cmd__code {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--l-font-mono);
+  font-size: 14px;
+  color: var(--l-text);
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.l-install-cmd__code::-webkit-scrollbar {
+  display: none;
+}
+
+.l-install-cmd__copy {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-height: 44px;
+  padding: var(--sp-0) var(--sp-16);
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(180deg, var(--dark-btn-top) 0%, var(--dark-btn-bottom) 100%);
+  color: var(--dark-btn-text);
+  box-shadow: var(--dark-btn-shadow);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 180ms ease, transform 160ms var(--ease-out);
+}
+
+.l-install-cmd__copy:hover {
+  background: linear-gradient(180deg, var(--dark-btn-top-hover) 0%, var(--dark-btn-bottom-hover) 100%);
+}
+
+.l-install-cmd__copy:active {
+  transform: scale(0.97);
+}
+
+.l-install-cmd__copy.is-copied {
+  background: var(--l-green);
+  color: var(--l-on-accent);
+  box-shadow: none;
+}
+
+.l-install-card__note {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--l-text-2);
+  max-width: 60ch;
+}
+
+.l-install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--sp-12);
 }
 
-.l-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 44px;
-  padding: var(--sp-0) var(--sp-16);
-  border-radius: 999px;
-  border: 1px solid var(--l-control-border);
-  background: var(--l-bg);
-  color: var(--l-text);
-  font-size: 15px;
-}
-
-.l-input::placeholder {
-  color: var(--l-text-2);
-}
-
-.l-form-msg {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-8);
-  padding: var(--sp-12) var(--sp-16);
-  border-radius: 12px;
+.l-install-updates {
   font-size: 14px;
-  line-height: 1.45;
-  margin-top: var(--sp-4);
-}
-
-.l-form-msg--error {
-  background: var(--l-red-soft);
-  color: var(--l-red);
-}
-
-.l-form-msg--ok {
-  background: var(--l-green-soft);
-  color: var(--l-green);
-}
-
-.l-form-msg__title {
-  font-weight: 600;
-}
-
-.l-form-msg__detail {
+  line-height: 1.5;
   color: var(--l-text-2);
-  margin-top: var(--sp-4);
-  max-width: 52ch;
+  max-width: 64ch;
 }
 
 .l-access-panel__meta {
@@ -3023,7 +3120,8 @@ textarea {
     padding-right: var(--sp-16);
   }
 
-  .l-hero-pill__sep--hide-sm {
+  .l-hero-pill__sep--hide-sm,
+  .l-hero-pill__dotfn {
     display: none;
   }
 
@@ -3093,8 +3191,33 @@ textarea {
     padding: var(--sp-24) var(--sp-16);
   }
 
-  .l-waitlist-form__row {
+  .l-brew-pill {
+    display: flex;
+    width: 100%;
+    padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-12);
+    gap: var(--sp-8);
+    border-radius: 14px;
+  }
+
+  .l-brew-pill__copy {
+    min-height: 44px;
+    border-radius: 10px;
+  }
+
+  .l-install-cmd {
+    flex-wrap: wrap;
+    padding: var(--sp-12);
+    gap: var(--sp-8);
+  }
+
+  .l-install-cmd__copy {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .l-install-actions {
     flex-direction: column;
+    align-items: stretch;
   }
 
   .l-footer__cols {

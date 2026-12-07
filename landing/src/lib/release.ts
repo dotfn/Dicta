@@ -1,0 +1,9 @@
+export const DICTA_VERSION = "0.1.0";
+export const DICTA_TAG = `v${DICTA_VERSION}`;
+export const BREW_INSTALL_CMD = "brew install --cask dotfn/tap/dicta";
+export const BREW_UPGRADE_CMD = "brew upgrade --cask dicta";
+export const REPO_URL = "https://github.com/dotfn/Dicta";
+export const RELEASES_URL = `https://github.com/dotfn/Dicta/releases/tag/${DICTA_TAG}`;
+export const DMG_DOWNLOAD_URL = `https://github.com/dotfn/Dicta/releases/download/${DICTA_TAG}/Dicta_${DICTA_VERSION}_aarch64.dmg`;
+export const TAP_URL = "https://github.com/dotfn/homebrew-tap";
+export const LICENSE_URL = "https://github.com/dotfn/Dicta/blob/main/LICENSE";

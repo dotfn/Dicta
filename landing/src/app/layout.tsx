@@ -10,12 +10,18 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "dicta — Dictado local push-to-talk para macOS · por dotfn",
+  title: "Dicta — Local push-to-talk dictation for macOS · dotfn",
   description:
-    "Dictado local en tu Mac con Whisper nativo en Metal y limpieza con modelos GGUF dentro de la app. Creado por Nicolás Jiménez (dotfn).",
+    "Local, private push-to-talk dictation for macOS Apple Silicon. Native Metal Whisper, optional in-app GGUF or BYOM cleanup, target-anchored pasting, and Apache-2.0 open source.",
   icons: {
     icon: "/favicon.png",
     apple: "/media/app-icon.png",
+  },
+  openGraph: {
+    title: "Dicta — Local push-to-talk dictation for macOS",
+    description:
+      "Hold fn, speak in Spanish or English, and release. Native Metal Whisper, local GGUF or BYOM cleanup, and target-anchored pasting. Install via Homebrew.",
+    type: "website",
   },
 };
 

@@ -16,6 +16,7 @@ import {
 import {
   cleanDeterministic,
   normalizeSentenceSpacing,
+  polishPunctuation,
   runCleanupPipeline,
   validateAgainstDrift,
 } from "../cleanup.ts";
@@ -186,6 +187,13 @@ describe("cleanup.rs parity", () => {
       res.text,
       "Nos vemos mañana a las tres en la oficina. Además revisá dotfn.dev",
     );
+  });
+
+  it("polishes ES/EN punctuation collisions and balances Spanish ¿/¡", () => {
+    assert.equal(polishPunctuation("Qué es un MCP?."), "¿Qué es un MCP?");
+    assert.equal(polishPunctuation("Listo. Vamos mañana?"), "Listo. ¿Vamos mañana?");
+    assert.equal(polishPunctuation("What is an MCP?."), "What is an MCP?");
+    assert.equal(polishPunctuation("Genial!."), "¡Genial!");
   });
 });
 

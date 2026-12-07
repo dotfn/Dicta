@@ -1,5 +1,6 @@
 import type { CleanupLevel, CleanupSource } from "@/lib/cleanup";
 import type { DictationLanguage } from "@/lib/pipeline/sttSanitize";
+import { DICTA_TAG } from "@/lib/release";
 
 export type Locale = "es" | "en";
 
@@ -45,23 +46,23 @@ export interface LandingCopy {
     skipToContent: string;
     languageAria: string;
     homeAria: string;
-    byDotfn: string;
     links: {
       craft: string;
       app: string;
       models: string;
       creator: string;
     };
-    accessCta: string;
+    installCta: string;
   };
   hero: {
     pillLead: string;
-    pillTail: string;
     headline: string;
     lead: string;
     primaryCta: string;
     secondaryCta: string;
-    statusNote: string;
+    brewCopyAria: string;
+    brewCopy: string;
+    brewCopied: string;
   };
   workspace: {
     regionAria: string;
@@ -157,12 +158,15 @@ export interface LandingCopy {
     themeAria: string;
     generalTab: string;
     modelsTab: string;
+    cleanupTab: string;
     lightTheme: string;
     darkTheme: string;
     captionGeneral: string;
     captionModels: string;
+    captionCleanup: string;
     altGeneral: string;
     altModels: string;
+    altCleanup: string;
   };
   models: {
     heading: string;
@@ -184,15 +188,17 @@ export interface LandingCopy {
     caseLabel: string;
     projects: CreatorProject[];
   };
-  access: {
+  install: {
     heading: string;
     body: string;
-    emailLabel: string;
-    emailPlaceholder: string;
-    submitLabel: string;
-    errorInvalid: string;
-    successTitle: string;
-    successBody: string;
+    brewLabel: string;
+    brewNote: string;
+    copyLabel: string;
+    copiedLabel: string;
+    dmgCta: string;
+    githubCta: string;
+    releasesCta: string;
+    updatesNote: string;
     mailtoLead: string;
     mailtoLabel: string;
     mailtoHref: string;
@@ -204,6 +210,9 @@ export interface LandingCopy {
     colProduct: string;
     colProjects: string;
     colCreator: string;
+    releasesLink: string;
+    tapLink: string;
+    licenseLink: string;
     stack: string;
   };
 }
@@ -211,38 +220,38 @@ export interface LandingCopy {
 export const COPY: Record<Locale, LandingCopy> = {
   es: {
     meta: {
-      title: "dicta — Dictado local push-to-talk para macOS · por dotfn",
+      title: "Dicta — Dictado local push-to-talk para macOS · dotfn",
       description:
-        "Dictado local en tu Mac con Whisper nativo en Metal y limpieza con modelos GGUF dentro de la app. Creado por Nicolás Jiménez (dotfn).",
+        "Dictado local y privado en macOS Apple Silicon con Whisper en Metal, limpieza GGUF o BYOM y pegado anclado al foco. Open source bajo Apache-2.0.",
     },
     nav: {
       skipToContent: "Ir al contenido",
       languageAria: "Idioma de la página",
-      homeAria: "dicta, inicio",
-      byDotfn: "por dotfn",
+      homeAria: "Dicta, inicio",
       links: {
         craft: "Arquitectura",
         app: "App nativa",
         models: "Modelos",
         creator: "Proyectos",
       },
-      accessCta: "Acceso Mac",
+      installCta: "Instalar",
     },
     hero: {
-      pillLead: "macOS 14+ · Apple Silicon",
-      pillTail: "Creado por dotfn",
+      pillLead: `${DICTA_TAG} · Apple Silicon · Apache-2.0`,
       headline: "Dictado local para tu Mac",
-      lead: "Mantené fn, hablá en español o inglés y soltá. Whisper nativo en Metal y limpieza GGUF en disco, sin cuentas ni nube.",
-      primaryCta: "Avisame cuando salga",
-      secondaryCta: "Ver la app nativa",
-      statusNote: "Próximamente · sin DMG público todavía",
+      lead: "Mantené fn, hablá en español o inglés y soltá. Whisper nativo en Metal, limpieza GGUF o BYOM y pegado anclado al foco, sin cuentas ni nube.",
+      primaryCta: `Descargar ${DICTA_TAG} (.dmg)`,
+      secondaryCta: "Ver en GitHub",
+      brewCopyAria: "Copiar comando de instalación de Homebrew",
+      brewCopy: "Copiar",
+      brewCopied: "Copiado",
     },
     workspace: {
-      regionAria: "Espacio interactivo de dictado con dicta",
-      docTitle: "Notas — dicta",
+      regionAria: "Espacio interactivo de dictado con Dicta",
+      docTitle: "Notas — Dicta",
       docPlaceholder: "Hacé clic acá, mantené fn y dictá con tu micrófono…",
       docAria: "Nota editable donde se inserta el dictado",
-      initialNote: "Revisar el build firmado de macOS antes del viernes.",
+      initialNote: "Instalar Dicta v0.1.0 por Homebrew antes de la reunión.",
       ready: "Listo · fn",
       listening: "Escuchando",
       transcribing: "Transcribiendo",
@@ -295,9 +304,9 @@ export const COPY: Record<Locale, LandingCopy> = {
           raw: "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina.Además revisá dotfn.dev",
         },
         {
-          id: "build-check",
-          label: "Build v1.2",
-          raw: "mmm, necesito revisar este documento y el el build v1.2 en tauri.conf.json",
+          id: "pregunta",
+          label: "Puntuación ES",
+          raw: "mmm, qué es un MCP?. revisemos el el build v0.1.0 en tauri.conf.json",
         },
       ],
       copy: "Copiar",
@@ -321,55 +330,55 @@ export const COPY: Record<Locale, LandingCopy> = {
     bento: {
       heading: "Hecha para desaparecer mientras trabajás",
       intro:
-        "Cada pieza resuelve una etapa concreta del pipeline en tu Mac: captura, transcripción en Metal, limpieza local e inserción limpia.",
+        "Cada etapa corre en tu Mac: captura no destructiva, transcripción en Metal, limpieza elegible y pegado anclado al foco original.",
       pipelineCard: {
         title: "Un atajo global, de tu voz al cursor",
-        body: "Tocá cada paso para ver qué pasa cuando mantenés fn y soltás encima de cualquier aplicación.",
+        body: "Tocá cada paso para ver qué corre en tu Mac desde que apretás fn hasta que el texto aparece en su lugar.",
         stepsAria: "Etapas del pipeline de dictado",
         steps: [
           {
             short: "Captura",
-            title: "CoreAudio a 16 kHz mono",
-            metric: "fn / Globe",
+            title: "CoreAudio 16 kHz + DSP no destructivo",
+            metric: "fn · Esc cancela",
             detail:
-              "Escucha solo mientras mantenés la tecla. El HUD aparece sin robar el foco con medidor acústico real.",
+              "Escucha solo mientras dictás con cancelación al vuelo (Esc o acordes) y cola instantánea para frases seguidas.",
           },
           {
             short: "Metal",
             title: "whisper.cpp en GPU Apple Silicon",
-            metric: "~200 ms",
+            metric: "~340 ms",
             detail:
-              "Contexto Whisper cacheado en memoria para transcribir español, inglés o mezcla de ambos sin subir audio.",
+              "Decodificación determinista en Metal para español e inglés, con glosario propio sin contaminar palabras nuevas.",
           },
           {
-            short: "GGUF",
-            title: "Limpieza local dentro de la app",
-            metric: "Sin Ollama",
+            short: "Limpieza",
+            title: "3 motores excluyentes + guardia anti-recorte",
+            metric: "GGUF · BYOM · 0 MB",
             detail:
-              "Modelos GGUF livianos descargables en la app quitan muletillas y autocorrecciones con guardia anti-deriva.",
+              "Elegí Qwen2.5 en Metal, tu servidor local/LAN (Ollama, LM Studio, MLX) o solo reglas con puntuación ¿...? y ¡...!.",
           },
           {
-            short: "Pegado",
-            title: "Inserción con ⌘V y restauración",
-            metric: "Portapapeles intacto",
+            short: "Anclaje",
+            title: "Target Anchor + ⌘V con restauración",
+            metric: "Foco y pestaña",
             detail:
-              "Pega en el cursor de la app activa y restaura automáticamente lo que tenías copiado antes.",
+              "Recuerda app, ventana y pestaña del navegador donde empezaste a hablar: restaura el foco o espera que vuelvas.",
           },
         ],
       },
       orbitCard: {
-        title: "Bilingüe y nativa desde el día 1",
-        body: "Español e inglés sin fricción, aceleración Metal, limpieza GGUF integrada y solo Micrófono + Accesibilidad.",
+        title: "Bilingüe, abierta y lista por Homebrew",
+        body: "Español e inglés sin fricción, aceleración Metal, limpieza GGUF o servidor propio y actualizaciones híbridas.",
       },
       diskCard: {
         title: "Todo vive en tu disco",
-        body: "Sin cuentas, sin API keys ni suscripciones. Los modelos se bajan una sola vez en Application Support.",
+        body: "Sin cuentas ni suscripciones. Los modelos se descargan una vez en Application Support y se descargan de RAM al cambiar de motor.",
         networkLabel: "Audio enviado a nube",
       },
       cleanupCard: {
-        title: "Limpieza y controles a medida",
-        body: "Cambiá intensidad en caliente: Suave quita muletillas; Media resuelve autocorrecciones sin inventar texto.",
-        autoPasteLabel: "Pegar automáticamente (⌘V)",
+        title: "Limpieza con guardia de fidelidad",
+        body: "Suave saca muletillas y pule puntuación; Media resuelve autocorrecciones preservando ≥ 78 % de tus palabras.",
+        autoPasteLabel: "Anclar foco al empezar (⌘V)",
         levelAria: "Intensidad de limpieza en tarjeta",
         levels: {
           off: "Off",
@@ -388,28 +397,33 @@ export const COPY: Record<Locale, LandingCopy> = {
     showcase: {
       heading: "Ventana nativa, nada de ruido",
       intro:
-        "Barra lateral full-bleed con vibrancia de macOS Tahoe, controles cápsula y temas claro y oscuro sincronizados con tu Mac.",
-      viewAria: "Vista de la aplicación dicta",
+        "Barra lateral full-bleed con vibrancia de macOS Tahoe, controles cápsula, temas claro y oscuro y cero clutter.",
+      viewAria: "Vista de la aplicación Dicta",
       themeAria: "Apariencia de la ventana",
       generalTab: "General",
       modelsTab: "Modelos",
+      cleanupTab: "Limpieza",
       lightTheme: "Claro",
       darkTheme: "Oscuro",
       captionGeneral:
-        "Atajo global fn / Globe, activación por mantener o alternar, idioma automático y control del HUD en reposo.",
+        "Atajo global fn / Globe, anclaje de foco y pestaña al dictar, modo mantener o alternar y control del HUD en reposo.",
       captionModels:
-        "Descarga de modelos Whisper con progreso en vivo, selección activa, borrado con confirmación y archivos .bin propios.",
+        "Descarga de Whisper Base, Small y Large v3 Turbo con progreso en vivo, selección activa y archivos GGML propios.",
+      captionCleanup:
+        "Tres motores excluyentes (GGUF in-app, servidor local/LAN OpenAI-compatible o solo reglas), palabras propias y correcciones aprendidas.",
       altGeneral:
-        "Ventana real de General en dicta para macOS mostrando atajo Fn / Globe, idioma de dictado e indicador flotante",
+        "Ventana real de General en Dicta para macOS mostrando atajo Fn / Globe, anclaje de foco e indicador flotante",
       altModels:
-        "Ventana real de Modelos en dicta para macOS mostrando Whisper Base, Whisper Small recomendado y Whisper Large v3 Turbo",
+        "Ventana real de Modelos en Dicta para macOS mostrando Whisper Base, Whisper Small recomendado y Whisper Large v3 Turbo",
+      altCleanup:
+        "Ventana real de Limpieza en Dicta para macOS mostrando motor local GGUF, servidor externo OpenAI-compatible y vocabulario propio",
     },
     models: {
       heading: "Modelos en tu disco, a elección",
       intro:
-        "Bajás el modelo una sola vez desde la app según cuánta RAM y precisión querés. También podés cargar tu propio archivo GGML.",
+        "Bajás solo lo que necesitás desde la app según tu RAM y precisión, o conectás tu servidor local/LAN sin duplicar memoria.",
       recommended: "Recomendado",
-      tableAria: "Catálogo de modelos locales en dicta",
+      tableAria: "Catálogo de modelos locales en Dicta",
       rows: [
         {
           name: "Whisper Base",
@@ -425,28 +439,28 @@ export const COPY: Record<Locale, LandingCopy> = {
         {
           name: "Whisper Large v3 Turbo",
           size: "574 MB",
-          note: "Máxima precisión en acentos, nombres propios y cambio ES/EN.",
+          note: "Máxima precisión (Q5_0) en acentos, nombres propios y cambio ES/EN.",
         },
         {
-          name: "Modelo GGUF de limpieza",
-          size: "In-app",
-          note: "Descarga opcional dentro de la app para sacar muletillas y pulir puntuación.",
+          name: "Qwen2.5 0.5B / 1.5B (GGUF)",
+          size: "In-app / .gguf",
+          note: "Limpieza opcional en Metal dentro de la app, o cargá cualquier archivo .gguf compatible desde disco.",
         },
         {
-          name: "Archivo GGML (.bin) propio",
-          size: "Local",
-          note: "Elegí cualquier modelo local compatible desde el disco.",
+          name: "Servidor externo o solo reglas",
+          size: "0 MB",
+          note: "Conectá Ollama, LM Studio, llama-server o MLX por API OpenAI-compatible, o usá reglas deterministas sin LLM.",
         },
       ],
       webEngineNote:
-        "En esta página podés correr Whisper Base, Small o Large v3 Turbo directo en tu navegador vía runonweb (WebGPU/WASM). En macOS, dicta corre whisper.cpp nativo en GPU Metal con menor latencia.",
+        "En esta página podés correr Whisper Base, Small o Large v3 Turbo directo en tu navegador vía runonweb (WebGPU/WASM). En macOS, Dicta corre whisper.cpp nativo en GPU Metal.",
       footnote:
-        "Los modelos se guardan en Application Support y corren 100 % offline en Apple Silicon.",
+        "Al salir del modo GGUF in-app, Dicta libera los pesos de la memoria unificada al instante.",
     },
     creator: {
       heading: "Parte del ecosistema dotfn",
       intro:
-        "dicta comparte lenguaje visual, criterio local-first y herramientas nativas con las otras apps de escritorio que diseñé y publiqué.",
+        "Dicta comparte lenguaje visual, criterio local-first y herramientas nativas con las otras apps de escritorio que diseñé y publiqué.",
       location: "Mar del Plata, Argentina",
       role: "Full Stack Engineer · Diseño, código e IA",
       bio: "Diseño y programo productos digitales de punta a punta, sin intermediarios.",
@@ -458,7 +472,7 @@ export const COPY: Record<Locale, LandingCopy> = {
           id: "lumus-control",
           name: "lumus-control",
           year: "2025",
-          category: "Escritorio · Hermana visual de dicta",
+          category: "Escritorio · Hermana visual de Dicta",
           highlight: "Sin nube · UDP local",
           description:
             "Controlá tus lámparas WiZ desde la compu por UDP en red local, con habitación interactiva en 3D en Three.js y Tauri.",
@@ -495,65 +509,71 @@ export const COPY: Record<Locale, LandingCopy> = {
         },
       ],
     },
-    access: {
-      heading: "Próximamente para macOS",
-      body: "Estoy cerrando la firma y notarización del instalador .dmg para Apple Silicon. Dejame tu mail si querés que te avise cuando salga el primer build público.",
-      emailLabel: "Tu correo electrónico",
-      emailPlaceholder: "vos@ejemplo.com",
-      submitLabel: "Avisame",
-      errorInvalid: "Ingresá un correo válido para registrar tu aviso.",
-      successTitle: "Aviso guardado en este navegador.",
-      successBody:
-        "Esta vista previa todavía no conecta a un backend de lista de espera. Si querés asegurarte de recibir el .dmg, escribime directo por mail.",
-      mailtoLead: "¿Preferís escribir directo?",
+    install: {
+      heading: "Instalá Dicta en tu Mac",
+      body: "Ya está publicado bajo licencia Apache-2.0 para Apple Silicon. Instalalo por Homebrew en un comando sin pasos manuales de Gatekeeper, o bajá el instalador .dmg directo.",
+      brewLabel: "Recomendado · Homebrew",
+      brewNote:
+        "Quita com.apple.quarantine automáticamente al instalar. Para actualizar: brew upgrade --cask dicta",
+      copyLabel: "Copiar comando",
+      copiedLabel: "Copiado",
+      dmgCta: `Descargar Dicta ${DICTA_TAG} (.dmg)`,
+      githubCta: "Ver en GitHub",
+      releasesCta: `Notas de ${DICTA_TAG}`,
+      updatesNote:
+        "Actualizaciones híbridas: por Homebrew te avisa con brew upgrade; por .dmg directo incluye updater firmado con Ed25519.",
+      mailtoLead: "¿Feedback o consultas?",
       mailtoLabel: "dotfn.contact@gmail.com",
-      mailtoHref: "mailto:dotfn.contact@gmail.com?subject=dicta%20para%20macOS",
-      requirements: "Requiere macOS 14 o superior en Apple Silicon (M1–M4).",
+      mailtoHref: "mailto:dotfn.contact@gmail.com?subject=Dicta%20for%20macOS",
+      requirements: "macOS 14+ · Apple Silicon (M1–M4) · Apache-2.0",
     },
     footer: {
       tagline:
-        "Dictado local push-to-talk para macOS Apple Silicon. Whisper en Metal y limpieza GGUF en tu disco.",
+        "Dictado local push-to-talk para macOS Apple Silicon. Whisper en Metal, limpieza GGUF/BYOM y open source Apache-2.0.",
       createdBy: "Creado por Nicolás Jiménez (dotfn)",
-      colProduct: "dicta",
+      colProduct: "Dicta",
       colProjects: "Proyectos de dotfn",
       colCreator: "Creador",
-      stack: "macOS Apple Silicon · Tauri 2 + Metal Whisper",
+      releasesLink: `Releases (${DICTA_TAG})`,
+      tapLink: "Homebrew Tap",
+      licenseLink: "Licencia Apache-2.0",
+      stack: "macOS Apple Silicon · Tauri 2 + Metal Whisper · Apache-2.0",
     },
   },
   en: {
     meta: {
-      title: "dicta — Local push-to-talk dictation for macOS · by dotfn",
+      title: "Dicta — Local push-to-talk dictation for macOS · dotfn",
       description:
-        "Local dictation on your Mac with native Metal Whisper and in-app GGUF cleanup models. Built by Nicolás Jiménez (dotfn).",
+        "Local, private push-to-talk dictation for macOS Apple Silicon with native Metal Whisper, optional GGUF or BYOM cleanup, and target-anchored pasting. Apache-2.0 open source.",
     },
     nav: {
       skipToContent: "Skip to content",
       languageAria: "Page language",
-      homeAria: "dicta home",
-      byDotfn: "by dotfn",
+      homeAria: "Dicta home",
       links: {
         craft: "Architecture",
         app: "Native app",
         models: "Models",
         creator: "Projects",
       },
-      accessCta: "Mac access",
+      installCta: "Install",
     },
     hero: {
-      pillLead: "macOS 14+ · Apple Silicon",
-      pillTail: "Built by dotfn",
+      pillLead: `${DICTA_TAG} · Apple Silicon · Apache-2.0`,
       headline: "Local dictation for your Mac",
-      lead: "Hold fn, speak in Spanish or English, and release. Native Metal Whisper and on-disk GGUF cleanup—no account, no cloud.",
-      primaryCta: "Notify me for Mac",
-      secondaryCta: "Inspect native app",
-      statusNote: "Coming soon · no public DMG yet",
+      lead: "Hold fn, speak in Spanish or English, and release. Native Metal Whisper, in-app GGUF or BYOM cleanup, and target-anchored pasting—no account, no cloud.",
+      primaryCta: `Download ${DICTA_TAG} (.dmg)`,
+      secondaryCta: "View on GitHub",
+      brewCopyAria: "Copy Homebrew install command",
+      brewCopy: "Copy",
+      brewCopied: "Copied",
     },
     workspace: {
-      regionAria: "Interactive dicta dictation workspace",
-      docTitle: "Notes — dicta",
+      regionAria: "Interactive Dicta dictation workspace",
+      docTitle: "Notes — Dicta",
       docPlaceholder: "Click here, hold fn, and dictate with your microphone…",
       docAria: "Editable note where dictated text is inserted",
-      initialNote: "Verify the signed macOS build before Friday.",
+      initialNote: "Install Dicta v0.1.0 via Homebrew before the standup.",
       ready: "Ready · fn",
       listening: "Listening",
       transcribing: "Transcribing",
@@ -607,8 +627,8 @@ export const COPY: Record<Locale, LandingCopy> = {
         },
         {
           id: "build-check",
-          label: "Build v1.2",
-          raw: "uh I need to review the the v1.2 build in tauri.conf.json and U.S.A. notes",
+          label: "Build v0.1.0",
+          raw: "uh what is an MCP?. let's check the the v0.1.0 build in tauri.conf.json",
         },
       ],
       copy: "Copy",
@@ -632,55 +652,55 @@ export const COPY: Record<Locale, LandingCopy> = {
     bento: {
       heading: "Built to stay out of your way",
       intro:
-        "Every stage runs natively on your Mac: audio capture, Metal transcription, local cleanup, and clean cursor paste.",
+        "Every stage runs natively on your Mac: non-destructive capture, Metal transcription, selectable cleanup, and target-anchored pasting.",
       pipelineCard: {
         title: "One global key, voice straight to cursor",
-        body: "Select each stage to see what runs the moment you hold fn and release over any app.",
+        body: "Select each stage to see what runs on your Mac from the moment you hold fn until text lands cleanly at your cursor.",
         stepsAria: "Dictation pipeline stages",
         steps: [
           {
             short: "Capture",
-            title: "CoreAudio at 16 kHz mono",
-            metric: "fn / Globe",
+            title: "CoreAudio 16 kHz + non-destructive DSP",
+            metric: "fn · Esc cancels",
             detail:
-              "Listens only while held. The floating HUD appears without stealing focus with a real acoustic waveform.",
+              "Listens only while held, cancels cleanly on Escape or modifier chords, and queues rapid back-to-back dictations.",
           },
           {
             short: "Metal",
             title: "whisper.cpp on Apple Silicon GPU",
-            metric: "~200 ms",
+            metric: "~340 ms",
             detail:
-              "Cached Whisper context in memory transcribes Spanish, English, or mixed speech without uploading audio.",
+              "Deterministic Metal decoding for Spanish and English, with a glossary-scoped prompt that never morphs new words.",
           },
           {
-            short: "GGUF",
-            title: "In-app local cleanup models",
-            metric: "No Ollama",
+            short: "Cleanup",
+            title: "3 exclusive engines + word-recall guard",
+            metric: "GGUF · BYOM · 0 MB",
             detail:
-              "Optional lightweight GGUF models downloaded inside the app remove fillers and self-corrections behind a drift guard.",
+              "Pick in-app Metal Qwen2.5, your own OpenAI server (Ollama, LM Studio, MLX), or 0 MB rules with ¿...?/¡...! polish.",
           },
           {
-            short: "Paste",
-            title: "⌘V injection & clipboard restore",
-            metric: "Clipboard preserved",
+            short: "Anchor",
+            title: "Target Anchor + ⌘V clipboard restore",
+            metric: "App & tab aware",
             detail:
-              "Inserts right at the active cursor and restores whatever you had copied before.",
+              "Snapshots app, window, and browser tab on key press—restores focus automatically or holds safely until you return.",
           },
         ],
       },
       orbitCard: {
-        title: "Bilingual and native from day 1",
-        body: "Seamless Spanish and English, Metal GPU speed, in-app GGUF cleanup, and just Microphone + Accessibility.",
+        title: "Bilingual, open source, and on Homebrew",
+        body: "Seamless Spanish and English, Metal GPU speed, in-app GGUF or BYOM cleanup, and hybrid updates out of the box.",
       },
       diskCard: {
         title: "Everything stays on disk",
-        body: "No account, no API keys, no subscriptions. Models download once into Application Support.",
+        body: "No account, no subscriptions. Models download once into Application Support and unload from RAM whenever you switch engines.",
         networkLabel: "Audio uploaded to cloud",
       },
       cleanupCard: {
-        title: "Cleanup and controls tuned live",
-        body: "Switch intensity anytime: Light trims fillers; Medium resolves self-corrections without inventing words.",
-        autoPasteLabel: "Auto-paste at cursor (⌘V)",
+        title: "Cleanup with a fidelity guard",
+        body: "Light trims fillers and polishes punctuation; Medium resolves self-corrections while preserving ≥ 78% of your words.",
+        autoPasteLabel: "Anchor target on start (⌘V)",
         levelAria: "Cleanup intensity preview",
         levels: {
           off: "Off",
@@ -700,27 +720,32 @@ export const COPY: Record<Locale, LandingCopy> = {
       heading: "Native macOS chrome, zero bloat",
       intro:
         "Full-bleed macOS Tahoe sidebar vibrancy, capsule controls, and light and dark themes synced to your system.",
-      viewAria: "dicta desktop view",
+      viewAria: "Dicta desktop view",
       themeAria: "Window appearance",
       generalTab: "General",
       modelsTab: "Models",
+      cleanupTab: "Cleanup",
       lightTheme: "Light",
       darkTheme: "Dark",
       captionGeneral:
-        "Global fn / Globe shortcut, hold or toggle activation, auto language detection, and idle HUD mode.",
+        "Global fn / Globe shortcut, target-anchored focus & tab restoration, hold or toggle mode, and idle HUD control.",
       captionModels:
-        "In-app Whisper downloads with live progress, active selection, deletion confirmation, and custom .bin files.",
+        "In-app Whisper Base, Small, and Large v3 Turbo downloads with live progress, active selection, and custom GGML files.",
+      captionCleanup:
+        "Three mutually exclusive engines (in-app Metal GGUF, external OpenAI-compatible server, or rules-only), custom words, and learned fixes.",
       altGeneral:
-        "Real dicta General window on macOS showing Fn / Globe shortcut, dictation language, and floating indicator controls",
+        "Real Dicta General window on macOS showing Fn / Globe shortcut, target anchor, and floating indicator controls",
       altModels:
-        "Real dicta Models window on macOS showing Whisper Base, recommended Whisper Small, and Whisper Large v3 Turbo",
+        "Real Dicta Models window on macOS showing Whisper Base, recommended Whisper Small, and Whisper Large v3 Turbo",
+      altCleanup:
+        "Real Dicta Cleanup window on macOS showing in-app GGUF, external OpenAI-compatible server, and custom words cards",
     },
     models: {
       heading: "Local models, under your control",
       intro:
-        "Download once from inside dicta depending on your RAM and accuracy needs, or point it at your own GGML file.",
+        "Download only what fits your RAM and accuracy needs inside Dicta, or connect an external local/LAN server without doubling memory.",
       recommended: "Recommended",
-      tableAria: "Local model catalog in dicta",
+      tableAria: "Local model catalog in Dicta",
       rows: [
         {
           name: "Whisper Base",
@@ -736,28 +761,28 @@ export const COPY: Record<Locale, LandingCopy> = {
         {
           name: "Whisper Large v3 Turbo",
           size: "574 MB",
-          note: "Highest accuracy for accents, proper nouns, and ES/EN switching.",
+          note: "Highest accuracy (Q5_0) for accents, proper nouns, and ES/EN switching.",
         },
         {
-          name: "Local GGUF cleanup model",
-          size: "In-app",
-          note: "Optional in-app download for removing fillers and applying self-corrections.",
+          name: "Qwen2.5 0.5B / 1.5B (GGUF)",
+          size: "In-app / .gguf",
+          note: "Optional in-app Metal cleanup, or point Dicta at any compatible .gguf file already on disk.",
         },
         {
-          name: "Custom GGML (.bin) file",
-          size: "Local",
-          note: "Bring any compatible local Whisper model from disk.",
+          name: "External server or rules-only",
+          size: "0 MB",
+          note: "Connect Ollama, LM Studio, llama-server, or MLX over OpenAI-compatible API, or use zero-RAM deterministic rules.",
         },
       ],
       webEngineNote:
-        "This page runs Whisper Base, Small, or Large v3 Turbo right in your browser via runonweb (WebGPU/WASM). On macOS, dicta runs native Metal whisper.cpp with even lower latency.",
+        "This page runs Whisper Base, Small, or Large v3 Turbo right in your browser via runonweb (WebGPU/WASM). On macOS, Dicta runs native Metal whisper.cpp.",
       footnote:
-        "Models live in Application Support and run 100% offline on Apple Silicon.",
+        "Switching away from in-app GGUF drops model weights from unified memory immediately.",
     },
     creator: {
       heading: "Part of the dotfn ecosystem",
       intro:
-        "dicta shares its design language, local-first mindset, and native macOS craft with the other desktop apps I've designed and shipped.",
+        "Dicta shares its design language, local-first mindset, and native macOS craft with the other desktop apps I've designed and shipped.",
       location: "Mar del Plata, Argentina",
       role: "Full Stack Engineer · Design, code & AI",
       bio: "I design and ship digital products end to end, with zero middlemen.",
@@ -769,7 +794,7 @@ export const COPY: Record<Locale, LandingCopy> = {
           id: "lumus-control",
           name: "lumus-control",
           year: "2025",
-          category: "Desktop · Visual sibling of dicta",
+          category: "Desktop · Visual sibling of Dicta",
           highlight: "No cloud · Local UDP",
           description:
             "Control WiZ smart lamps straight from your computer over local UDP with an interactive 3D room in Three.js and Tauri.",
@@ -806,29 +831,35 @@ export const COPY: Record<Locale, LandingCopy> = {
         },
       ],
     },
-    access: {
-      heading: "Coming soon for macOS",
-      body: "I'm finishing code signing and notarization for the Apple Silicon .dmg installer. Leave your email to hear when the first public build ships.",
-      emailLabel: "Email address",
-      emailPlaceholder: "you@example.com",
-      submitLabel: "Notify me",
-      errorInvalid: "Enter a valid email address to save your request.",
-      successTitle: "Saved locally in this browser.",
-      successBody:
-        "This preview does not connect to a waitlist backend yet. Email me directly to make sure you get the first public .dmg.",
-      mailtoLead: "Prefer direct email?",
+    install: {
+      heading: "Install Dicta on your Mac",
+      body: "Available now under Apache-2.0 for Apple Silicon. Install via Homebrew in one command—with automatic quarantine cleanup—or download the .dmg installer directly.",
+      brewLabel: "Recommended · Homebrew",
+      brewNote:
+        "Clears com.apple.quarantine automatically on install. To update later: brew upgrade --cask dicta",
+      copyLabel: "Copy command",
+      copiedLabel: "Copied",
+      dmgCta: `Download Dicta ${DICTA_TAG} (.dmg)`,
+      githubCta: "View on GitHub",
+      releasesCta: `${DICTA_TAG} release notes`,
+      updatesNote:
+        "Hybrid updates: Homebrew installs prompt brew upgrade; direct .dmg installs include an Ed25519-signed in-app updater.",
+      mailtoLead: "Feedback or questions?",
       mailtoLabel: "dotfn.contact@gmail.com",
-      mailtoHref: "mailto:dotfn.contact@gmail.com?subject=dicta%20for%20macOS",
-      requirements: "Requires macOS 14 or newer on Apple Silicon (M1–M4).",
+      mailtoHref: "mailto:dotfn.contact@gmail.com?subject=Dicta%20for%20macOS",
+      requirements: "macOS 14+ · Apple Silicon (M1–M4) · Apache-2.0",
     },
     footer: {
       tagline:
-        "Local push-to-talk dictation for macOS Apple Silicon. Native Metal Whisper and on-disk GGUF cleanup.",
+        "Local push-to-talk dictation for macOS Apple Silicon. Native Metal Whisper, GGUF/BYOM cleanup, and Apache-2.0 open source.",
       createdBy: "Created by Nicolás Jiménez (dotfn)",
-      colProduct: "dicta",
+      colProduct: "Dicta",
       colProjects: "dotfn projects",
       colCreator: "Creator",
-      stack: "macOS Apple Silicon · Tauri 2 + Metal Whisper",
+      releasesLink: `Releases (${DICTA_TAG})`,
+      tapLink: "Homebrew Tap",
+      licenseLink: "Apache-2.0 License",
+      stack: "macOS Apple Silicon · Tauri 2 + Metal Whisper · Apache-2.0",
     },
   },
 };
