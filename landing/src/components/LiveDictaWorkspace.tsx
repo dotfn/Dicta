@@ -91,10 +91,10 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
   const [cleanupLevel, setCleanupLevel] = useState<CleanupLevel>("medium");
   const [idleMode, setIdleMode] = useState<IdleHudMode>("minimal_bar");
 
-  // Default to a live breathing HUD capsule until the user interacts so the iconic pill is immediately visible
+  // Start honestly in the resting idle state (never show "Listening" / red dot unless mic is actually active)
   const [hasInteracted, setHasInteracted] = useState(false);
-  const [phase, setPhase] = useState<HudLivePhase>("recording");
-  const [hudLabel, setHudLabel] = useState<string>(COPY[locale].workspace.listening);
+  const [phase, setPhase] = useState<HudLivePhase>("minimal_bar");
+  const [hudLabel, setHudLabel] = useState<string>(COPY[locale].workspace.ready);
   const [audioLevel, setAudioLevel] = useState<number | null>(null);
   const [keyPressed, setKeyPressed] = useState(false);
   const [pastedFlash, setPastedFlash] = useState(false);
@@ -140,7 +140,7 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
         setDictationLang(locale);
       }
       if (!hasInteracted) {
-        setHudLabel(COPY[locale].workspace.listening);
+        setHudLabel(COPY[locale].workspace.ready);
       }
       prevLocaleRef.current = locale;
     }
@@ -222,12 +222,12 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
     [idleMode, t.ready],
   );
 
-  // Reflect idleMode toggle immediately when resting after interaction
+  // Reflect idleMode toggle immediately whenever resting
   useEffect(() => {
-    if (hasInteracted && !isRecordingRef.current && !isBusyRef.current && (phase === "hidden" || phase === "minimal_bar")) {
+    if (!isRecordingRef.current && !isBusyRef.current && (phase === "hidden" || phase === "minimal_bar")) {
       setPhase(idleMode === "hidden" ? "hidden" : "minimal_bar");
     }
-  }, [idleMode, hasInteracted, phase]);
+  }, [idleMode, phase]);
 
   const insertAtCursor = useCallback((textToInsert: string) => {
     const clean = textToInsert.trim();

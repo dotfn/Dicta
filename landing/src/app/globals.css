@@ -692,8 +692,6 @@ textarea {
 
 .l-spatial__plane {
   position: relative;
-  transform-style: preserve-3d;
-  will-change: transform;
 }
 
 .l-spatial__glare {
@@ -734,7 +732,6 @@ textarea {
     radial-gradient(75% 85% at 88% 82%, rgba(0, 122, 255, 0.095), transparent 68%),
     linear-gradient(155deg, #f3f5f8 0%, #eaeff6 54%, #f4f6fa 100%);
   box-shadow: var(--l-stage-shadow);
-  transform-style: preserve-3d;
 }
 
 .l-ws-window {
@@ -747,7 +744,6 @@ textarea {
   border: 1px solid rgba(10, 10, 10, 0.09);
   box-shadow: var(--l-window-shadow);
   overflow: hidden;
-  transform: translateZ(24px);
   transition: box-shadow 220ms ease;
 }
 
@@ -1153,7 +1149,6 @@ textarea {
   z-index: 4;
   display: flex;
   justify-content: center;
-  transform: translateZ(56px);
 }
 
 .l-ws-controls {

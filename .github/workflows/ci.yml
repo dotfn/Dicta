@@ -3,8 +3,20 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "landing/**"
+      - ".cursor/**"
+      - ".vercelignore"
+      - "*.md"
+      - "LICENSE"
   push:
     branches: [main]
+    paths-ignore:
+      - "landing/**"
+      - ".cursor/**"
+      - ".vercelignore"
+      - "*.md"
+      - "LICENSE"
 
 jobs:
   build-and-test:
