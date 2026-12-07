@@ -156,6 +156,12 @@ export function HudPill() {
     if (state.message_code === "copied_no_accessibility") {
       return t.hud.copiedNoAccessibility;
     }
+    if (state.message_code === "copied_no_field") {
+      return t.hud.copiedNoField;
+    }
+    if (state.message_code === "ready_return_to_field") {
+      return t.hud.readyReturnToField;
+    }
     return state.message ?? t.hud.pasted;
   }, [state.duration_ms, state.message, state.message_code, t.hud]);
 

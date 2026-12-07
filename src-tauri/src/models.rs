@@ -16,6 +16,7 @@ pub struct ModelSpec {
     pub url: String,
     pub size_mb: u64,
     pub summary: String,
+    pub license: String,
     pub recommended: bool,
 }
 
@@ -55,6 +56,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin".to_string(),
             size_mb: 148,
             summary: "Ultraligero y muy rápido en Metal. Ideal para probar o equipos con poca RAM.".to_string(),
+            license: "MIT".to_string(),
             recommended: false,
         },
         ModelSpec {
@@ -64,6 +66,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin".to_string(),
             size_mb: 488,
             summary: "Mejor equilibrio velocidad/precisión en español e inglés para dictado diario.".to_string(),
+            license: "MIT".to_string(),
             recommended: true,
         },
         ModelSpec {
@@ -73,6 +76,44 @@ pub fn catalog() -> Vec<ModelSpec> {
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin".to_string(),
             size_mb: 574,
             summary: "Máxima fidelidad en acentos, nombres propios y cambio ES/EN en Apple Silicon.".to_string(),
+            license: "MIT".to_string(),
+            recommended: false,
+        },
+    ]
+}
+
+/// GGUF instruction models used by the in-app transcript corrector.
+/// Nothing is bundled: the user downloads one of these from Settings.
+pub fn cleanup_catalog() -> Vec<ModelSpec> {
+    vec![
+        ModelSpec {
+            id: "qwen2.5-0.5b-q4_k_m".to_string(),
+            name: "Qwen2.5 0.5B (rápido)".to_string(),
+            filename: "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf".to_string(),
+            url: "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf".to_string(),
+            size_mb: 380,
+            summary: "Respuesta casi instantánea. Quita muletillas y corrige puntuación; reformulaciones largas pueden quedar sin reparar.".to_string(),
+            license: "Apache-2.0".to_string(),
+            recommended: false,
+        },
+        ModelSpec {
+            id: "qwen2.5-1.5b-q4_k_m".to_string(),
+            name: "Qwen2.5 1.5B (equilibrado)".to_string(),
+            filename: "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf".to_string(),
+            url: "https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf".to_string(),
+            size_mb: 941,
+            summary: "Recomendado. Buena corrección en español e inglés con latencia baja en Apple Silicon.".to_string(),
+            license: "Apache-2.0".to_string(),
+            recommended: true,
+        },
+        ModelSpec {
+            id: "qwen2.5-3b-q4_k_m".to_string(),
+            name: "Qwen2.5 3B (calidad)".to_string(),
+            filename: "Qwen2.5-3B-Instruct-Q4_K_M.gguf".to_string(),
+            url: "https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf".to_string(),
+            size_mb: 1841,
+            summary: "Máxima calidad reparando false starts. Licencia Qwen Research: uso no comercial, incluir LICENSE y notice.".to_string(),
+            license: "Qwen Research (no comercial)".to_string(),
             recommended: false,
         },
     ]
@@ -82,6 +123,26 @@ pub fn find_spec(model_id: &str) -> Option<ModelSpec> {
     catalog().into_iter().find(|m| m.id == model_id)
 }
 
+pub fn find_cleanup_spec(model_id: &str) -> Option<ModelSpec> {
+    cleanup_catalog().into_iter().find(|m| m.id == model_id)
+}
+
+/// Looks up a model id in both catalogs (transcription and correction).
+pub fn find_any_spec(model_id: &str) -> Option<ModelSpec> {
+    find_spec(model_id).or_else(|| find_cleanup_spec(model_id))
+}
+
+pub fn cleanup_model_file_path(models_dir: &Path, model_id: &str) -> PathBuf {
+    let filename = find_cleanup_spec(model_id)
+        .map(|s| s.filename)
+        .unwrap_or_else(|| format!("{model_id}.gguf"));
+    models_dir.join(filename)
+}
+
+pub fn list_cleanup_models_status(models_dir: &Path) -> Vec<ModelStatus> {
+    list_status_for(cleanup_catalog(), models_dir)
+}
+
 pub fn model_file_path(models_dir: &Path, model_id: &str) -> PathBuf {
     let filename = find_spec(model_id)
         .map(|s| s.filename)
@@ -89,8 +150,8 @@ pub fn model_file_path(models_dir: &Path, model_id: &str) -> PathBuf {
     models_dir.join(filename)
 }
 
-pub fn list_models_status(models_dir: &Path) -> Vec<ModelStatus> {
-    catalog()
+fn list_status_for(catalog: Vec<ModelSpec>, models_dir: &Path) -> Vec<ModelStatus> {
+    catalog
         .into_iter()
         .map(|spec| {
             let path = models_dir.join(&spec.filename);
@@ -106,6 +167,10 @@ pub fn list_models_status(models_dir: &Path) -> Vec<ModelStatus> {
         .collect()
 }
 
+pub fn list_models_status(models_dir: &Path) -> Vec<ModelStatus> {
+    list_status_for(catalog(), models_dir)
+}
+
 pub const DOWNLOAD_CANCELLED_ERR: &str = "DOWNLOAD_CANCELLED";
 
 pub async fn download_model(
@@ -115,7 +180,7 @@ pub async fn download_model(
     cancel_flag: Arc<AtomicBool>,
     lang: ResolvedUiLanguage,
 ) -> Result<PathBuf, String> {
-    let spec = find_spec(&model_id).ok_or_else(|| match lang {
+    let spec = find_any_spec(&model_id).ok_or_else(|| match lang {
         ResolvedUiLanguage::En => format!("Unknown model: {model_id}"),
         ResolvedUiLanguage::Es => format!("Modelo desconocido: {model_id}"),
     })?;
@@ -269,7 +334,7 @@ pub fn resolve_catalog_model_path(
     model_id: &str,
     lang: ResolvedUiLanguage,
 ) -> Result<(ModelSpec, PathBuf), String> {
-    let spec = find_spec(model_id).ok_or_else(|| match lang {
+    let spec = find_any_spec(model_id).ok_or_else(|| match lang {
         ResolvedUiLanguage::En => format!("Unknown model: {model_id}"),
         ResolvedUiLanguage::Es => format!("Modelo desconocido: {model_id}"),
     })?;
@@ -297,12 +362,19 @@ pub fn resolve_catalog_model_path(
     Ok((spec, target_path))
 }
 
-/// Validates preconditions and deletes a downloaded catalog model `.bin` from `models_dir`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelKind {
+    Transcription,
+    Cleanup,
+}
+
+/// Validates preconditions and deletes a downloaded catalog model from `models_dir`.
 /// Calls `before_remove` with the resolved path before unlinking (used to drop a loaded
-/// WhisperContext / mmap handle cleanly). Updates `config` (and saves it to `config_path`)
-/// when the deleted model was the active catalog model.
+/// WhisperContext / GGUF engine handle cleanly). Updates the matching active id in
+/// `config` (and saves it to `config_path`) when the deleted model was active.
 #[allow(clippy::too_many_arguments)]
-pub fn delete_model_and_reconcile<F>(
+fn delete_model_and_reconcile_kind<F>(
+    kind: ModelKind,
     models_dir: &Path,
     config_path: &Path,
     config: &mut AppConfig,
@@ -354,14 +426,19 @@ where
     })?;
 
     let freed_bytes = meta.len();
-    let using_custom = config
-        .custom_model_path
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|p| !p.is_empty());
-    let was_active = !using_custom && config.model_id == spec.id;
+    let was_active = match kind {
+        ModelKind::Transcription => {
+            let using_custom = config
+                .custom_model_path
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|p| !p.is_empty());
+            !using_custom && config.model_id == spec.id
+        }
+        ModelKind::Cleanup => config.cleanup_model_id == spec.id,
+    };
 
-    // Release any in-memory WhisperContext referencing this file before removing it from disk.
+    // Release any in-memory handle referencing this file before removing it from disk.
     before_remove(&target_path, was_active);
 
     fs::remove_file(&target_path).map_err(|e| match lang {
@@ -375,7 +452,10 @@ where
         let _ = fs::remove_file(&part_path);
     }
 
-    let models = list_models_status(models_dir);
+    let models = match kind {
+        ModelKind::Transcription => list_models_status(models_dir),
+        ModelKind::Cleanup => list_cleanup_models_status(models_dir),
+    };
     let mut switched_to_model_id = None;
 
     if was_active {
@@ -384,11 +464,15 @@ where
             .find(|m| m.installed && m.spec.recommended)
             .or_else(|| models.iter().find(|m| m.installed));
 
+        let active_id = match kind {
+            ModelKind::Transcription => &mut config.model_id,
+            ModelKind::Cleanup => &mut config.cleanup_model_id,
+        };
         if let Some(next) = fallback {
-            config.model_id = next.spec.id.clone();
+            *active_id = next.spec.id.clone();
             switched_to_model_id = Some(next.spec.id.clone());
         } else {
-            config.model_id.clear();
+            active_id.clear();
         }
         config.save(config_path)?;
     }
@@ -400,6 +484,58 @@ where
         config: config.clone(),
         models,
     })
+}
+
+pub fn delete_model_and_reconcile<F>(
+    models_dir: &Path,
+    config_path: &Path,
+    config: &mut AppConfig,
+    model_id: &str,
+    active_download_id: Option<&str>,
+    pipeline_busy: bool,
+    lang: ResolvedUiLanguage,
+    before_remove: F,
+) -> Result<DeleteModelResult, String>
+where
+    F: FnOnce(&Path, bool),
+{
+    delete_model_and_reconcile_kind(
+        ModelKind::Transcription,
+        models_dir,
+        config_path,
+        config,
+        model_id,
+        active_download_id,
+        pipeline_busy,
+        lang,
+        before_remove,
+    )
+}
+
+pub fn delete_cleanup_model_and_reconcile<F>(
+    models_dir: &Path,
+    config_path: &Path,
+    config: &mut AppConfig,
+    model_id: &str,
+    active_download_id: Option<&str>,
+    pipeline_busy: bool,
+    lang: ResolvedUiLanguage,
+    before_remove: F,
+) -> Result<DeleteModelResult, String>
+where
+    F: FnOnce(&Path, bool),
+{
+    delete_model_and_reconcile_kind(
+        ModelKind::Cleanup,
+        models_dir,
+        config_path,
+        config,
+        model_id,
+        active_download_id,
+        pipeline_busy,
+        lang,
+        before_remove,
+    )
 }
 
 #[cfg(test)]
@@ -652,6 +788,51 @@ mod tests {
 
         let reloaded = AppConfig::load(&config_path);
         assert!(reloaded.model_id.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cleanup_catalog_resolves_gguf_and_reconciles_active_config() {
+        let root = make_temp_dir("cleanup-delete");
+        let models_dir = root.join("models");
+        let config_path = root.join("config.json");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        let spec = find_cleanup_spec("qwen2.5-1.5b-q4_k_m").expect("cleanup spec");
+        assert!(spec.filename.ends_with(".gguf"));
+        let path = cleanup_model_file_path(&models_dir, &spec.id);
+        fs::write(&path, vec![0xAB; 1_200_000]).unwrap();
+
+        let mut cfg = AppConfig {
+            cleanup_model_id: spec.id.clone(),
+            ..Default::default()
+        };
+        let saw_active = Cell::new(false);
+        let res = delete_cleanup_model_and_reconcile(
+            &models_dir,
+            &config_path,
+            &mut cfg,
+            &spec.id,
+            None,
+            false,
+            ResolvedUiLanguage::En,
+            |target, was_active| {
+                assert_eq!(target, path);
+                saw_active.set(was_active);
+            },
+        )
+        .expect("delete active cleanup model");
+
+        assert!(saw_active.get());
+        assert!(!path.exists());
+        assert!(cfg.cleanup_model_id.is_empty());
+        assert_eq!(res.deleted_model_id, spec.id);
+        assert!(res
+            .models
+            .iter()
+            .any(|m| m.spec.id == spec.id && !m.installed));
+        assert_eq!(AppConfig::load(&config_path).cleanup_model_id, "");
 
         let _ = fs::remove_dir_all(&root);
     }

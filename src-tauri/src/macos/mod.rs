@@ -1,3 +1,5 @@
+pub mod target_anchor;
+
 use crate::config::{resolve_language_from_tags, ResolvedUiLanguage};
 use serde::{Deserialize, Serialize};
 use tauri::{PhysicalPosition, WebviewWindow};
@@ -50,14 +52,49 @@ pub struct PermissionsStatus {
     pub hotkey_active: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CursorPrecedingChar {
     /// Cursor is at position 0 of the focused text field.
     AtStart,
     /// Exact character immediately before the cursor.
     Char(char),
     /// Could not inspect focused text field (e.g. non-AX web/Electron field or permission denied).
+    #[default]
     Unknown,
+}
+
+/// Snapshot of the focused macOS input element read in < 2 ms via Accessibility (`AXUIElement`).
+/// Feeds Whisper's `initial_prompt` and cursor-aware casing/formatting.
+#[derive(Debug, Clone, Default)]
+pub struct CursorContext {
+    pub preceding_char: CursorPrecedingChar,
+    /// Up to the last ~160 characters immediately before the caret.
+    pub preceding_text: String,
+    /// Frontmost macOS application bundle identifier (e.g. `com.apple.Terminal`).
+    pub bundle_id: Option<String>,
+}
+
+/// Returns true when the focused macOS app is a terminal or code editor where
+/// forced capitalization or prose punctuation can break commands/identifiers.
+pub fn is_code_or_terminal_app(bundle_id: Option<&str>) -> bool {
+    let Some(id) = bundle_id else {
+        return false;
+    };
+    let lower = id.to_ascii_lowercase();
+    lower.contains("terminal")
+        || lower.contains("iterm")
+        || lower.contains("ghostty")
+        || lower.contains("warp")
+        || lower.contains("alacritty")
+        || lower.contains("kitty")
+        || lower.contains("wezterm")
+        || lower.contains("vscode")
+        || lower.contains("todesktop.230313mzl4w4u92") // Cursor
+        || lower.contains("dev.zed.zed")
+        || lower.contains("xcode")
+        || lower.contains("jetbrains")
+        || lower.contains("windsurf")
+        || lower.contains("orca")
 }
 
 #[cfg(target_os = "macos")]
@@ -244,24 +281,60 @@ pub fn frontmost_application_pid() -> Option<i32> {
     None
 }
 
-/// Inspects the focused macOS UI element via Accessibility API to learn the character
-/// immediately before the caret, so consecutive dictations insert a space only when needed.
 #[cfg(target_os = "macos")]
-pub fn char_before_focused_cursor() -> CursorPrecedingChar {
+pub fn frontmost_application_bundle_id() -> Option<String> {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSString;
+
+    let cls = AnyClass::get(c"NSWorkspace")?;
+    let workspace: *const AnyObject = unsafe { msg_send![cls, sharedWorkspace] };
+    if workspace.is_null() {
+        return None;
+    }
+    let app: *const AnyObject = unsafe { msg_send![workspace, frontmostApplication] };
+    if app.is_null() {
+        return None;
+    }
+    let bundle_ns: *const NSString = unsafe { msg_send![app, bundleIdentifier] };
+    if bundle_ns.is_null() {
+        return None;
+    }
+    Some(unsafe { &*bundle_ns }.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn frontmost_application_bundle_id() -> Option<String> {
+    None
+}
+
+/// Inspects the focused macOS UI element via Accessibility API to learn both the
+/// preceding character and up to ~160 characters of text before the caret, along with
+/// the frontmost application's bundle identifier.
+#[cfg(target_os = "macos")]
+pub fn focused_cursor_context() -> CursorContext {
     use core_foundation::base::{CFGetTypeID, CFRelease, CFRange, CFTypeRef, TCFType};
     use core_foundation::string::{
-        CFString, CFStringGetCharacterAtIndex, CFStringGetLength, CFStringGetTypeID, CFStringRef,
+        CFString, CFStringGetCharacters, CFStringGetLength, CFStringGetTypeID, CFStringRef,
     };
     use std::ffi::c_void;
 
+    let bundle_id = frontmost_application_bundle_id();
+    let mut ctx = CursorContext {
+        preceding_char: CursorPrecedingChar::Unknown,
+        preceding_text: String::new(),
+        bundle_id,
+    };
+
     if !is_accessibility_trusted() {
-        return CursorPrecedingChar::Unknown;
+        return ctx;
     }
 
     type AXUIElementRef = *const c_void;
     type AXValueRef = *const c_void;
 
     const K_AX_VALUE_CF_RANGE_TYPE: u32 = 4;
+    const MAX_PRECEDING_UNITS: isize = 160;
 
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
@@ -285,7 +358,7 @@ pub fn char_before_focused_cursor() -> CursorPrecedingChar {
 
     let system_wide = CfGuard(unsafe { AXUIElementCreateSystemWide() });
     if system_wide.0.is_null() {
-        return CursorPrecedingChar::Unknown;
+        return ctx;
     }
 
     let attr_focused = CFString::new("AXFocusedUIElement");
@@ -298,7 +371,7 @@ pub fn char_before_focused_cursor() -> CursorPrecedingChar {
         )
     };
     if err != 0 || focused_raw.is_null() {
-        return CursorPrecedingChar::Unknown;
+        return ctx;
     }
     let focused = CfGuard(focused_raw);
 
@@ -312,7 +385,7 @@ pub fn char_before_focused_cursor() -> CursorPrecedingChar {
         )
     };
     if err != 0 || range_val_raw.is_null() {
-        return CursorPrecedingChar::Unknown;
+        return ctx;
     }
     let range_val = CfGuard(range_val_raw);
 
@@ -328,10 +401,11 @@ pub fn char_before_focused_cursor() -> CursorPrecedingChar {
         )
     };
     if !ok || range.location < 0 {
-        return CursorPrecedingChar::Unknown;
+        return ctx;
     }
     if range.location == 0 {
-        return CursorPrecedingChar::AtStart;
+        ctx.preceding_char = CursorPrecedingChar::AtStart;
+        return ctx;
     }
 
     let attr_value = CFString::new("AXValue");
@@ -344,32 +418,49 @@ pub fn char_before_focused_cursor() -> CursorPrecedingChar {
         )
     };
     if err != 0 || text_raw.is_null() {
-        return CursorPrecedingChar::Unknown;
+        return ctx;
     }
     let text_guard = CfGuard(text_raw);
 
     unsafe {
         if CFGetTypeID(text_guard.0) != CFStringGetTypeID() {
-            return CursorPrecedingChar::Unknown;
+            return ctx;
         }
         let cf_str = text_guard.0 as CFStringRef;
         let len = CFStringGetLength(cf_str);
         if range.location > len {
-            return CursorPrecedingChar::Unknown;
+            return ctx;
         }
-        let prev_unit = CFStringGetCharacterAtIndex(cf_str, range.location - 1);
-        if let Some(ch) = char::from_u32(u32::from(prev_unit)) {
-            CursorPrecedingChar::Char(ch)
-        } else {
-            // Surrogate pair (e.g. emoji right before cursor): treat as non-whitespace word char
-            CursorPrecedingChar::Char('a')
-        }
+        let window_start = (range.location - MAX_PRECEDING_UNITS).max(0);
+        let window_len = (range.location - window_start) as usize;
+        let mut utf16 = vec![0u16; window_len];
+        CFStringGetCharacters(
+            cf_str,
+            CFRange {
+                location: window_start,
+                length: window_len as isize,
+            },
+            utf16.as_mut_ptr(),
+        );
+        let preceding = String::from_utf16_lossy(&utf16);
+        ctx.preceding_char = match preceding.chars().last() {
+            Some(ch) => CursorPrecedingChar::Char(ch),
+            None => CursorPrecedingChar::Unknown,
+        };
+        ctx.preceding_text = preceding;
     }
+    ctx
 }
 
 #[cfg(not(target_os = "macos"))]
+pub fn focused_cursor_context() -> CursorContext {
+    CursorContext::default()
+}
+
+/// Inspects the focused macOS UI element via Accessibility API to learn the character
+/// immediately before the caret, so consecutive dictations insert a space only when needed.
 pub fn char_before_focused_cursor() -> CursorPrecedingChar {
-    CursorPrecedingChar::Unknown
+    focused_cursor_context().preceding_char
 }
 
 /// Configures the floating HUD window so it stays on top of every Space and fullscreen app,
@@ -470,3 +561,44 @@ pub fn position_hud_bottom_center(window: &WebviewWindow) {
 
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
+
+/// Registers a macOS `NSWorkspaceDidWakeNotification` observer so `dicta` automatically
+/// re-enables its global `CGEventTap` after the MacBook wakes from sleep.
+#[cfg(target_os = "macos")]
+pub fn register_wake_observer(on_wake: impl Fn() + Send + Sync + 'static) {
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSString;
+
+    let Some(ws_cls) = AnyClass::get(c"NSWorkspace") else {
+        return;
+    };
+    let workspace: *const AnyObject = unsafe { msg_send![ws_cls, sharedWorkspace] };
+    if workspace.is_null() {
+        return;
+    }
+    let center: *const AnyObject = unsafe { msg_send![workspace, notificationCenter] };
+    if center.is_null() {
+        return;
+    }
+
+    let name = NSString::from_str("NSWorkspaceDidWakeNotification");
+    let block = RcBlock::new(move |_notif: *const AnyObject| {
+        on_wake();
+    });
+    let _observer: *const AnyObject = unsafe {
+        msg_send![
+            center,
+            addObserverForName: &*name,
+            object: std::ptr::null::<AnyObject>(),
+            queue: std::ptr::null::<AnyObject>(),
+            usingBlock: &*block
+        ]
+    };
+    // Intentionally leak the long-lived app-lifetime observer block so it stays valid until quit.
+    std::mem::forget(block);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn register_wake_observer(_on_wake: impl Fn() + Send + Sync + 'static) {}

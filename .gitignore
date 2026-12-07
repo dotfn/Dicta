@@ -19,3 +19,9 @@ models/
 .vscode/
 .idea/
 *.log
+
+# Local tooling / audits
+.claude/
+dotfn-audit.json
+*.key
+*.key.pub

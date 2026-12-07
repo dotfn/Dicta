@@ -1,5 +1,5 @@
 use crate::config::{AppConfig, HotkeyChoice, TriggerMode};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,7 +7,11 @@ pub enum HotkeyEvent {
     HoldDown,
     HoldUp,
     Toggle,
+    Cancel,
 }
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const KEYCODE_ESCAPE: u16 = 53;
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const FLAG_SHIFT: u64 = 0x0002_0000;
@@ -96,6 +100,34 @@ pub(crate) fn step_modifier_state(
     }
 }
 
+/// Handles `kCGEventKeyDown` events in the global `CGEventTap`:
+/// - `Esc` (keycode 53) always emits `HotkeyEvent::Cancel` so the user can abort an active
+///   recording immediately (in both Hold and Toggle modes).
+/// - In `Hold` mode, pressing ANY regular key while the hotkey modifier is held down
+///   (e.g. `⌥+←`, `⌘+C`, `Fn+Backspace`) marks `chord_cancelled = true` and emits
+///   `HotkeyEvent::Cancel`, suppressing the subsequent `HoldUp` so shortcuts never dictate.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn step_keydown_state(
+    is_pressed: &mut bool,
+    chord_cancelled: &mut bool,
+    mode: TriggerMode,
+    keycode: u16,
+) -> Option<HotkeyEvent> {
+    if keycode == KEYCODE_ESCAPE {
+        if *is_pressed && mode == TriggerMode::Hold {
+            *chord_cancelled = true;
+        }
+        return Some(HotkeyEvent::Cancel);
+    }
+
+    if *is_pressed && mode == TriggerMode::Hold && !*chord_cancelled {
+        *chord_cancelled = true;
+        return Some(HotkeyEvent::Cancel);
+    }
+
+    None
+}
+
 /// Recovery step when macOS disables the `CGEventTap` (by timeout or user input).
 /// Resets `is_pressed` so the next press cannot be swallowed.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -115,6 +147,7 @@ pub(crate) fn recover_from_tap_disabled(
 pub struct GlobalHotkeyManager {
     active: Arc<AtomicBool>,
     key_held: Arc<AtomicBool>,
+    mach_port_ptr: Arc<AtomicUsize>,
     config: Arc<RwLock<AppConfig>>,
     event_tx: std::sync::mpsc::Sender<HotkeyEvent>,
 }
@@ -139,11 +172,27 @@ impl GlobalHotkeyManager {
         let manager = Self {
             active: Arc::new(AtomicBool::new(false)),
             key_held: Arc::new(AtomicBool::new(false)),
+            mach_port_ptr: Arc::new(AtomicUsize::new(0)),
             config,
             event_tx,
         };
         manager.try_arm();
         manager
+    }
+
+    /// Re-enables the installed `CGEventTap` (e.g. after macOS wakes from sleep).
+    pub fn reenable_tap(&self) {
+        #[cfg(target_os = "macos")]
+        {
+            let raw = self.mach_port_ptr.load(Ordering::SeqCst);
+            if raw != 0 {
+                #[link(name = "CoreGraphics", kind = "framework")]
+                extern "C" {
+                    fn CGEventTapEnable(tap: *mut std::ffi::c_void, enable: bool);
+                }
+                unsafe { CGEventTapEnable(raw as *mut std::ffi::c_void, true) };
+            }
+        }
     }
 
     pub fn is_active(&self) -> bool {
@@ -192,6 +241,7 @@ impl GlobalHotkeyManager {
         const KCG_HEAD_INSERT_EVENT_TAP: u32 = 0;
         const KCG_EVENT_TAP_OPTION_DEFAULT: u32 = 0;
         const KCG_EVENT_TAP_OPTION_LISTEN_ONLY: u32 = 1;
+        const KCG_EVENT_KEY_DOWN: CGEventType = 10;
         const KCG_EVENT_FLAGS_CHANGED: CGEventType = 12;
         const KCG_EVENT_TAP_DISABLED_BY_TIMEOUT: CGEventType = 0xFFFF_FFFE;
         const KCG_EVENT_TAP_DISABLED_BY_USER_INPUT: CGEventType = 0xFFFF_FFFF;
@@ -241,6 +291,7 @@ impl GlobalHotkeyManager {
             key_held: Arc<AtomicBool>,
             mach_port: CFMachPortRef,
             is_pressed: bool,
+            chord_cancelled: bool,
             last_hotkey: Option<HotkeyChoice>,
         }
 
@@ -266,6 +317,7 @@ impl GlobalHotkeyManager {
                     .read()
                     .map(|c| c.trigger_mode)
                     .unwrap_or(TriggerMode::Hold);
+                ctx.chord_cancelled = false;
                 if let Some(evt) = recover_from_tap_disabled(&mut ctx.is_pressed, mode) {
                     ctx.key_held.store(false, Ordering::SeqCst);
                     let _ = ctx.event_tx.send(evt);
@@ -275,7 +327,33 @@ impl GlobalHotkeyManager {
                 return event;
             }
 
-            if event_type != KCG_EVENT_FLAGS_CHANGED || event.is_null() {
+            if event.is_null() {
+                return event;
+            }
+
+            let (hotkey, mode) = match ctx.config.read() {
+                Ok(cfg) => (cfg.hotkey, cfg.trigger_mode),
+                Err(_) => return event,
+            };
+
+            if event_type == KCG_EVENT_KEY_DOWN {
+                let keycode =
+                    unsafe { CGEventGetIntegerValueField(event, KCG_KEYBOARD_EVENT_KEYCODE) } as u16;
+                if let Some(evt) = step_keydown_state(
+                    &mut ctx.is_pressed,
+                    &mut ctx.chord_cancelled,
+                    mode,
+                    keycode,
+                ) {
+                    if ctx.chord_cancelled {
+                        ctx.key_held.store(false, Ordering::SeqCst);
+                    }
+                    let _ = ctx.event_tx.send(evt);
+                }
+                return event;
+            }
+
+            if event_type != KCG_EVENT_FLAGS_CHANGED {
                 return event;
             }
 
@@ -283,21 +361,30 @@ impl GlobalHotkeyManager {
                 unsafe { CGEventGetIntegerValueField(event, KCG_KEYBOARD_EVENT_KEYCODE) } as u16;
             let flags = unsafe { CGEventGetFlags(event) };
 
-            let (hotkey, mode) = match ctx.config.read() {
-                Ok(cfg) => (cfg.hotkey, cfg.trigger_mode),
-                Err(_) => return event,
-            };
-
             if ctx.last_hotkey != Some(hotkey) {
                 ctx.is_pressed = false;
+                ctx.chord_cancelled = false;
                 ctx.key_held.store(false, Ordering::SeqCst);
                 ctx.last_hotkey = Some(hotkey);
             }
 
             let evt = step_modifier_state(&mut ctx.is_pressed, hotkey, mode, keycode, flags);
+            // If this Hold press was already cancelled by a shortcut chord or Esc, suppress HoldUp.
+            let final_evt = match evt {
+                Some(HotkeyEvent::HoldUp) if ctx.chord_cancelled => {
+                    ctx.chord_cancelled = false;
+                    None
+                }
+                Some(HotkeyEvent::HoldDown) => {
+                    ctx.chord_cancelled = false;
+                    Some(HotkeyEvent::HoldDown)
+                }
+                other => other,
+            };
             // Always synchronize `key_held` (including Toggle releases where evt is None).
-            ctx.key_held.store(ctx.is_pressed, Ordering::SeqCst);
-            if let Some(evt) = evt {
+            ctx.key_held
+                .store(ctx.is_pressed && !ctx.chord_cancelled, Ordering::SeqCst);
+            if let Some(evt) = final_evt {
                 let _ = ctx.event_tx.send(evt);
             }
 
@@ -315,6 +402,7 @@ impl GlobalHotkeyManager {
         let (ready_tx, ready_rx) = mpsc::channel::<bool>();
         let active_flag = Arc::clone(&self.active);
         let key_held = Arc::clone(&self.key_held);
+        let mach_port_ptr = Arc::clone(&self.mach_port_ptr);
         let config_arc = Arc::clone(&self.config);
         let event_tx = self.event_tx.clone();
 
@@ -327,11 +415,13 @@ impl GlobalHotkeyManager {
                     key_held,
                     mach_port: std::ptr::null_mut(),
                     is_pressed: false,
+                    chord_cancelled: false,
                     last_hotkey: None,
                 });
                 let ctx_ptr = Box::into_raw(ctx_box);
 
-                let mask: CGEventMask = 1u64 << KCG_EVENT_FLAGS_CHANGED;
+                let mask: CGEventMask =
+                    (1u64 << KCG_EVENT_FLAGS_CHANGED) | (1u64 << KCG_EVENT_KEY_DOWN);
                 let mut mach_port: CFMachPortRef = std::ptr::null_mut();
 
                 // Prefer an active pass-through tap under Accessibility so global FlagsChanged
@@ -384,8 +474,10 @@ impl GlobalHotkeyManager {
 
                 unsafe {
                     (*ctx_ptr).mach_port = mach_port;
+                    mach_port_ptr.store(mach_port as usize, Ordering::SeqCst);
                     let source = CFMachPortCreateRunLoopSource(std::ptr::null(), mach_port, 0);
                     if source.is_null() {
+                        mach_port_ptr.store(0, Ordering::SeqCst);
                         drop(Box::from_raw(ctx_ptr));
                         let _ = ready_tx.send(false);
                         return;
@@ -640,5 +732,40 @@ mod tests {
             Some(HotkeyEvent::HoldUp)
         );
         assert!(!pressed);
+    }
+
+    #[test]
+    fn keydown_cancels_modifier_chords_and_escape_aborts_recording() {
+        let mut pressed = true;
+        let mut chord_cancelled = false;
+
+        // Pressing Left Arrow (123) while holding RightOption cancels false shortcut dictation
+        assert_eq!(
+            step_keydown_state(&mut pressed, &mut chord_cancelled, TriggerMode::Hold, 123),
+            Some(HotkeyEvent::Cancel)
+        );
+        assert!(chord_cancelled);
+        // Repeated keydown while already cancelled does not spam Cancel
+        assert_eq!(
+            step_keydown_state(&mut pressed, &mut chord_cancelled, TriggerMode::Hold, 123),
+            None
+        );
+
+        // In Toggle mode, normal keys do NOT cancel, but Escape (53) always cancels
+        let mut toggle_pressed = false;
+        let mut toggle_chord = false;
+        assert_eq!(
+            step_keydown_state(&mut toggle_pressed, &mut toggle_chord, TriggerMode::Toggle, 0),
+            None
+        );
+        assert_eq!(
+            step_keydown_state(
+                &mut toggle_pressed,
+                &mut toggle_chord,
+                TriggerMode::Toggle,
+                KEYCODE_ESCAPE
+            ),
+            Some(HotkeyEvent::Cancel)
+        );
     }
 }

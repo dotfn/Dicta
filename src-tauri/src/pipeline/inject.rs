@@ -4,7 +4,7 @@ use arboard::Clipboard;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
-const CONSECUTIVE_FALLBACK_WINDOW: Duration = Duration::from_secs(12);
+const CONSECUTIVE_FALLBACK_WINDOW: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -75,8 +75,12 @@ pub fn should_prepend_space(
     }
 }
 
-/// Injects text into the frontmost macOS application by placing it on the pasteboard,
-/// synthesizing Cmd+V via CoreGraphics, and restoring the user's previous clipboard.
+/// Injects text into the frontmost macOS application by placing it on the pasteboard
+/// and synthesizing Cmd+V via CoreGraphics.
+///
+/// The pasteboard deliberately keeps the dictated text. Restoring the previous clipboard
+/// after Cmd+V races apps that read NSPasteboard late (Electron/Slack/Chrome), which makes
+/// them paste the old content instead of the dictation.
 pub fn inject_text(
     text: &str,
     auto_paste: bool,
@@ -104,8 +108,6 @@ pub fn inject_text(
         ResolvedUiLanguage::En => format!("Could not access clipboard: {e}"),
         ResolvedUiLanguage::Es => format!("No se pudo acceder al portapapeles: {e}"),
     })?;
-
-    let previous_text = clipboard.get_text().ok();
 
     clipboard
         .set_text(if auto_paste { payload } else { trimmed.to_string() })
@@ -141,14 +143,8 @@ pub fn inject_text(
     }
 
     // Small pause to guarantee NSPasteboard has settled before Cmd+V reaches the target app
-    std::thread::sleep(Duration::from_millis(35));
+    std::thread::sleep(Duration::from_millis(18));
     post_cmd_v(lang)?;
-
-    // Give the target app time to read NSPasteboard before restoring previous clipboard
-    std::thread::sleep(Duration::from_millis(140));
-    if let Some(prev) = previous_text {
-        let _ = clipboard.set_text(prev);
-    }
 
     Ok(InjectResult {
         outcome: InjectOutcome::Pasted,
@@ -156,6 +152,77 @@ pub fn inject_text(
         note: None,
         note_code: None,
     })
+}
+
+/// Copies `text` to the clipboard without posting `⌘V` (used when no editable field is active
+/// or while waiting for the user to return to their anchored input field).
+pub fn copy_text_only(
+    text: &str,
+    prepend_space: bool,
+    lang: ResolvedUiLanguage,
+    note: String,
+    note_code: &'static str,
+) -> Result<(InjectResult, String), String> {
+    let started = Instant::now();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok((
+            InjectResult {
+                outcome: InjectOutcome::Empty,
+                elapsed_ms: 0,
+                note: None,
+                note_code: None,
+            },
+            String::new(),
+        ));
+    }
+
+    let payload = if prepend_space {
+        format!(" {trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+
+    let mut clipboard = Clipboard::new().map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not access clipboard: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo acceder al portapapeles: {e}"),
+    })?;
+
+    clipboard.set_text(payload.clone()).map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not write to clipboard: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo escribir en el portapapeles: {e}"),
+    })?;
+
+    Ok((
+        InjectResult {
+            outcome: InjectOutcome::CopiedOnly,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            note: Some(note),
+            note_code: Some(note_code),
+        },
+        payload,
+    ))
+}
+
+/// Posts `⌘V` only if the clipboard still contains `expected_payload` (so a delayed
+/// return-to-target auto-paste never accidentally pastes unrelated content).
+pub fn paste_if_clipboard_matches(
+    expected_payload: &str,
+    lang: ResolvedUiLanguage,
+) -> Result<bool, String> {
+    let mut clipboard = Clipboard::new().map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Could not access clipboard: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo acceder al portapapeles: {e}"),
+    })?;
+    let Ok(current) = clipboard.get_text() else {
+        return Ok(false);
+    };
+    if current != expected_payload {
+        return Ok(false);
+    }
+    std::thread::sleep(Duration::from_millis(25));
+    post_cmd_v(lang)?;
+    Ok(true)
 }
 
 #[cfg(target_os = "macos")]
@@ -186,7 +253,7 @@ fn post_cmd_v(lang: ResolvedUiLanguage) -> Result<(), String> {
     key_up.set_flags(CGEventFlags::CGEventFlagCommand);
 
     key_down.post(CGEventTapLocation::HID);
-    std::thread::sleep(Duration::from_millis(12));
+    std::thread::sleep(Duration::from_millis(8));
     key_up.post(CGEventTapLocation::HID);
 
     Ok(())
@@ -259,7 +326,7 @@ mod tests {
         assert!(!should_prepend_space(
             CursorPrecedingChar::Unknown,
             Some("parecido a lumus control."),
-            Some(Duration::from_secs(20)),
+            Some(Duration::from_secs(60)),
             true,
             "Además, en pantalla"
         ));

@@ -3,16 +3,30 @@ pub mod hotkey;
 pub mod macos;
 pub mod models;
 pub mod pipeline;
+pub mod updater;
 
-use crate::config::{AppConfig, CleanupIntensity, HudIdleMode, ResolvedUiLanguage, TriggerMode};
+use crate::config::{
+    AppConfig, CleanupIntensity, CleanupProvider, HudIdleMode, LearnedReplacement,
+    ResolvedUiLanguage, TriggerMode,
+};
 use crate::hotkey::{GlobalHotkeyManager, HotkeyEvent};
 use crate::macos::{PermissionsStatus, SystemLocaleInfo};
 use crate::models::{DeleteModelResult, ModelStatus};
-use crate::pipeline::capture::{evaluate_speech_gate, AudioCapturer, SpeechGateDecision};
-use crate::pipeline::cleanup::{
-    check_ollama_status, clean_transcript, CleanupResult, CleanupSource, OllamaStatus,
+use crate::pipeline::capture::{
+    evaluate_speech_gate, prepare_speech_for_stt, process_raw_capture, AudioCapturer,
+    SpeechGateDecision,
 };
-use crate::pipeline::inject::{inject_text, should_prepend_space, InjectOutcome};
+use crate::pipeline::cleanup::{
+    apply_cursor_context_formatting, clean_transcript_for_config,
+    system_prompt as cleanup_system_prompt, with_glossary as cleanup_with_glossary, CleanupResult,
+    CleanupSource,
+};
+use crate::pipeline::external_llm::{self, ExternalLlmProbe};
+use crate::pipeline::inject::{
+    copy_text_only, inject_text, paste_if_clipboard_matches, should_prepend_space, InjectOutcome,
+};
+use crate::pipeline::learning::learn_replacements;
+use crate::pipeline::local_llm;
 use crate::pipeline::stt::{sanitize_transcript, WhisperEngine};
 use crate::pipeline::{DictationRecord, PipelineMetrics, PipelinePhase, PipelineStateEvent};
 
@@ -191,6 +205,12 @@ pub struct AppState {
     pub hud_vis_gen: Arc<AtomicU64>,
     pub history: Arc<Mutex<VecDeque<DictationRecord>>>,
     pub last_injection: Arc<Mutex<Option<LastInjection>>>,
+    pub active_target: Mutex<Option<macos::target_anchor::DictationTarget>>,
+    pub return_watch_gen: Arc<AtomicU64>,
+    /// Queues a back-to-back recording request when the user presses the hotkey again
+    /// while the previous dictation is still transcribing/cleaning (so rapid 2nd sentences
+    /// are never silently dropped). Stores `(queued, from_hold_hotkey)`.
+    pub queued_recording: Mutex<Option<bool>>,
     pub active_download: Arc<Mutex<Option<ActiveDownload>>>,
     pub hotkey_manager: Mutex<Option<Arc<GlobalHotkeyManager>>>,
 }
@@ -367,6 +387,14 @@ fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String
         return Ok(());
     }
 
+    // Cancel any previous wait-for-return auto-paste watcher and snapshot the user's
+    // intended app/window/tab/input right at dictation start (< 2 ms).
+    state.return_watch_gen.fetch_add(1, Ordering::SeqCst);
+    let captured_target = macos::target_anchor::capture_dictation_target();
+    if let Ok(mut target_guard) = state.active_target.lock() {
+        *target_guard = Some(captured_target);
+    }
+
     let model_path = cfg.resolved_model_path(&state.models_dir);
     if !model_path.exists() {
         let msg = match ui_lang {
@@ -440,7 +468,9 @@ fn finish_recording_and_process(app: AppHandle) {
     }
 
     let ui_lang = state.resolved_ui_language();
-    let captured = match state.capturer.stop(ui_lang) {
+    // Stop CoreAudio and move raw PCM out in < 1 ms (heavy DSP runs asynchronously below
+    // so long/noisy recordings never hit the 4 s audio IPC timeout).
+    let raw_captured = match state.capturer.stop_raw(ui_lang) {
         Ok(audio) => audio,
         Err(err) => {
             let gen = state.set_phase(
@@ -457,19 +487,40 @@ fn finish_recording_and_process(app: AppHandle) {
         }
     };
 
-    // Gate BEFORE Whisper/Ollama: reject accidental short taps and pure silence immediately
-    // without entering Transcribing or flashing the HUD.
-    match evaluate_speech_gate(&captured.samples_16k, captured.duration_ms) {
-        SpeechGateDecision::TooShort | SpeechGateDecision::Silence => {
-            state.abort_to_idle(&app);
-            return;
+    if raw_captured.stream_errored && raw_captured.raw_samples.is_empty() {
+        if let Ok(mut target_guard) = state.active_target.lock() {
+            *target_guard = None;
         }
-        SpeechGateDecision::Proceed => {}
+        let msg = match ui_lang {
+            ResolvedUiLanguage::En => "Microphone disconnected during recording".to_string(),
+            ResolvedUiLanguage::Es => "El micrófono se desconectó durante la grabación".to_string(),
+        };
+        let gen = state.set_phase(&app, PipelinePhase::Error, Some(msg), None, None, None, None);
+        schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(2800));
+        return;
     }
+
+    if raw_captured.duration_ms < crate::pipeline::capture::MIN_RECORDING_DURATION_MS
+        || raw_captured.raw_samples.is_empty()
+    {
+        if let Ok(mut target_guard) = state.active_target.lock() {
+            *target_guard = None;
+        }
+        state.abort_to_idle(&app);
+        return;
+    }
+
+    let anchored_target = state
+        .active_target
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
 
     let cfg = state.snapshot_config();
     let model_path = cfg.resolved_model_path(&state.models_dir);
+    let glossary_prompt = cfg.whisper_initial_prompt();
     let whisper = Arc::clone(&state.whisper);
+    let duration_ms = raw_captured.duration_ms;
 
     state.set_phase(
         &app,
@@ -480,7 +531,7 @@ fn finish_recording_and_process(app: AppHandle) {
         }),
         None,
         None,
-        Some(captured.duration_ms),
+        Some(duration_ms),
         None,
     );
 
@@ -489,13 +540,87 @@ fn finish_recording_and_process(app: AppHandle) {
         let mut guard = ProcessingGuard::new(app.clone());
         let pipeline_start = Instant::now();
 
+        // Run DSP (in-place high-pass, adaptive RNNoise, anti-aliased resample, speech gate,
+        // pause compression) off the audio thread.
+        let dsp_res = tauri::async_runtime::spawn_blocking(move || {
+            let captured = process_raw_capture(raw_captured);
+            let decision = evaluate_speech_gate(&captured.samples_16k, captured.duration_ms);
+            if decision != SpeechGateDecision::Proceed {
+                return None;
+            }
+            let prepared = prepare_speech_for_stt(&captured.samples_16k);
+            Some((prepared, captured.duration_ms))
+        })
+        .await
+        .ok()
+        .flatten();
+
+        let Some((prepared_samples, captured_duration_ms)) = dsp_res else {
+            let st = app.state::<AppState>();
+            st.abort_to_idle(&app);
+            guard.disarm();
+            maybe_start_queued_recording(&app);
+            return;
+        };
+
+        let prev_injection = app
+            .state::<AppState>()
+            .last_injection
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+
+        // Prefer the anchored target's cursor context captured when dictation started
+        // (so switching tabs to read mid-dictation never corrupts Whisper's prompt or casing).
+        let (frontmost_pid, cursor_ctx) = if let Some(target) = anchored_target.as_ref() {
+            if cfg.anchor_target_on_start && target.was_editable {
+                (target.pid, target.cursor_context.clone())
+            } else {
+                tauri::async_runtime::spawn_blocking(|| {
+                    (
+                        macos::frontmost_application_pid(),
+                        macos::focused_cursor_context(),
+                    )
+                })
+                .await
+                .unwrap_or_else(|_| (target.pid, target.cursor_context.clone()))
+            }
+        } else {
+            tauri::async_runtime::spawn_blocking(|| {
+                (
+                    macos::frontmost_application_pid(),
+                    macos::focused_cursor_context(),
+                )
+            })
+            .await
+            .unwrap_or_else(|_| (None, macos::CursorContext::default()))
+        };
+
+        let same_app = match (
+            frontmost_pid,
+            prev_injection.as_ref().and_then(|p| p.app_pid),
+        ) {
+            (Some(curr), Some(prev)) => curr == prev,
+            _ => false,
+        };
+        // Keep Whisper's `initial_prompt` strictly scoped to the user's explicit custom
+        // glossary words (never previous sentences or cursor text, which bias Whisper's
+        // decoder into morphing newly spoken words toward prior context).
+        let initial_prompt = glossary_prompt;
+
         // 1. STT (CPU/Metal blocking work with hard timeout)
         let stt_language = cfg.language;
-        let samples = captured.samples_16k;
+        let samples = prepared_samples;
         let stt_join = tokio::time::timeout(
             STT_TIMEOUT,
             tauri::async_runtime::spawn_blocking(move || {
-                whisper.transcribe(&model_path, &samples, stt_language, ui_lang)
+                whisper.transcribe(
+                    &model_path,
+                    &samples,
+                    stt_language,
+                    ui_lang,
+                    &initial_prompt,
+                )
             }),
         )
         .await;
@@ -569,12 +694,11 @@ fn finish_recording_and_process(app: AppHandle) {
             );
         }
 
-        let cleaned = clean_transcript(
+        let cleaned = clean_transcript_for_config(
             &sanitized_stt,
-            cfg.cleanup_enabled,
-            cfg.cleanup_intensity,
-            &cfg.ollama_url,
-            &cfg.ollama_model,
+            &cfg,
+            &app.state::<AppState>().models_dir,
+            None,
             ui_lang,
         )
         .await;
@@ -586,83 +710,163 @@ fn finish_recording_and_process(app: AppHandle) {
             return;
         }
 
-        // 3. Inject at cursor / clipboard (preserving natural spacing on consecutive dictations)
-        let text_to_inject = cleaned.text.clone();
+        // 3. Inject at cursor / clipboard (preserving target intent, natural spacing & cursor-aware casing)
+        let is_code_app = macos::is_code_or_terminal_app(cursor_ctx.bundle_id.as_deref());
+        let final_text = apply_cursor_context_formatting(
+            &cleaned.text,
+            &sanitized_stt,
+            &cursor_ctx.preceding_text,
+            is_code_app,
+            &cfg.custom_words,
+        );
+        let text_to_inject = final_text.clone();
         let auto_paste = cfg.auto_paste;
-        let prev_injection = app
-            .state::<AppState>()
-            .last_injection
-            .lock()
-            .ok()
-            .and_then(|g| g.clone());
+        let anchor_target_on_start = cfg.anchor_target_on_start;
+        let preceding_initial = cursor_ctx.preceding_char;
+        let target_for_inject = anchored_target.clone();
 
         let inject_res = tauri::async_runtime::spawn_blocking(move || {
-            let frontmost_pid = macos::frontmost_application_pid();
-            let preceding = macos::char_before_focused_cursor();
-            let same_app = match (
-                frontmost_pid,
-                prev_injection.as_ref().and_then(|p| p.app_pid),
-            ) {
-                (Some(curr), Some(prev)) => curr == prev,
-                _ => false,
-            };
-            let prepend_space = auto_paste
-                && should_prepend_space(
-                    preceding,
-                    prev_injection.as_ref().map(|p| p.text.as_str()),
-                    prev_injection.as_ref().map(|p| p.at.elapsed()),
-                    same_app,
-                    &text_to_inject,
-                );
-            let res = inject_text(&text_to_inject, auto_paste, prepend_space, ui_lang);
-            (res, frontmost_pid)
+            use macos::target_anchor::{resolve_and_restore_target, TargetResolution};
+
+            if !auto_paste {
+                let res = inject_text(&text_to_inject, false, false, ui_lang);
+                return (res, frontmost_pid, None::<String>);
+            }
+
+            let resolution =
+                resolve_and_restore_target(target_for_inject.as_ref(), anchor_target_on_start);
+
+            match resolution {
+                TargetResolution::PasteAtCurrent | TargetResolution::RestoredAndPaste => {
+                    let live_pid = macos::frontmost_application_pid().or(frontmost_pid);
+                    let live_preceding = match resolution {
+                        TargetResolution::RestoredAndPaste => {
+                            let fresh = macos::char_before_focused_cursor();
+                            if fresh == macos::CursorPrecedingChar::Unknown {
+                                preceding_initial
+                            } else {
+                                fresh
+                            }
+                        }
+                        _ => preceding_initial,
+                    };
+                    let live_same_app = match (
+                        live_pid,
+                        prev_injection.as_ref().and_then(|p| p.app_pid),
+                    ) {
+                        (Some(curr), Some(prev)) => curr == prev,
+                        _ => same_app,
+                    };
+                    let prepend_space = should_prepend_space(
+                        live_preceding,
+                        prev_injection.as_ref().map(|p| p.text.as_str()),
+                        prev_injection.as_ref().map(|p| p.at.elapsed()),
+                        live_same_app,
+                        &text_to_inject,
+                    );
+                    let res = inject_text(&text_to_inject, true, prepend_space, ui_lang);
+                    (res, live_pid, None::<String>)
+                }
+                TargetResolution::WaitForReturn => {
+                    let prepend_space = should_prepend_space(
+                        preceding_initial,
+                        prev_injection.as_ref().map(|p| p.text.as_str()),
+                        prev_injection.as_ref().map(|p| p.at.elapsed()),
+                        same_app,
+                        &text_to_inject,
+                    );
+                    let note = match ui_lang {
+                        ResolvedUiLanguage::En => "Ready · Return to field (⌘V)".to_string(),
+                        ResolvedUiLanguage::Es => "Listo · Volvé al campo (⌘V)".to_string(),
+                    };
+                    match copy_text_only(
+                        &text_to_inject,
+                        prepend_space,
+                        ui_lang,
+                        note,
+                        "ready_return_to_field",
+                    ) {
+                        Ok((res, payload)) => (Ok(res), frontmost_pid, Some(payload)),
+                        Err(e) => (Err(e), frontmost_pid, None),
+                    }
+                }
+                TargetResolution::CopyOnlyNoField => {
+                    let note = match ui_lang {
+                        ResolvedUiLanguage::En => "Copied · no active text field".to_string(),
+                        ResolvedUiLanguage::Es => "Copiado · sin campo activo".to_string(),
+                    };
+                    match copy_text_only(
+                        &text_to_inject,
+                        false,
+                        ui_lang,
+                        note,
+                        "copied_no_field",
+                    ) {
+                        Ok((res, _)) => (Ok(res), frontmost_pid, None),
+                        Err(e) => (Err(e), frontmost_pid, None),
+                    }
+                }
+            }
         })
         .await;
 
-        let (inject_outcome, inject_ms, inject_note, inject_note_code, frontmost_pid) =
-            match inject_res {
-                Ok((Ok(res), pid)) => (res.outcome, res.elapsed_ms, res.note, res.note_code, pid),
-                Ok((Err(err), _)) => {
-                    let st = app.state::<AppState>();
-                    let gen = st.set_phase(
-                        &app,
-                        PipelinePhase::Error,
-                        Some(err),
-                        None,
-                        None,
-                        None,
-                        None,
-                    );
-                    guard.disarm();
-                    schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3200));
-                    return;
-                }
-                Err(join_err) => {
-                    let st = app.state::<AppState>();
-                    let msg = match ui_lang {
-                        ResolvedUiLanguage::En => format!("Failed to paste text: {join_err}"),
-                        ResolvedUiLanguage::Es => format!("Error al inyectar texto: {join_err}"),
-                    };
-                    let gen = st.set_phase(
-                        &app,
-                        PipelinePhase::Error,
-                        Some(msg),
-                        None,
-                        None,
-                        None,
-                        None,
-                    );
-                    guard.disarm();
-                    schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3000));
-                    return;
-                }
-            };
+        let (
+            inject_outcome,
+            inject_ms,
+            inject_note,
+            inject_note_code,
+            frontmost_pid,
+            pending_return_payload,
+        ) = match inject_res {
+            Ok((Ok(res), pid, pending_payload)) => (
+                res.outcome,
+                res.elapsed_ms,
+                res.note,
+                res.note_code,
+                pid,
+                pending_payload,
+            ),
+            Ok((Err(err), _, _)) => {
+                let st = app.state::<AppState>();
+                let gen = st.set_phase(
+                    &app,
+                    PipelinePhase::Error,
+                    Some(err),
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+                guard.disarm();
+                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3200));
+                return;
+            }
+            Err(join_err) => {
+                let st = app.state::<AppState>();
+                let msg = match ui_lang {
+                    ResolvedUiLanguage::En => format!("Failed to paste text: {join_err}"),
+                    ResolvedUiLanguage::Es => format!("Error al inyectar texto: {join_err}"),
+                };
+                let gen = st.set_phase(
+                    &app,
+                    PipelinePhase::Error,
+                    Some(msg),
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+                guard.disarm();
+                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(3000));
+                return;
+            }
+        };
 
         let st = app.state::<AppState>();
         if inject_outcome == InjectOutcome::Pasted {
             if let Ok(mut last_guard) = st.last_injection.lock() {
                 *last_guard = Some(LastInjection {
-                    text: cleaned.text.clone(),
+                    text: final_text.clone(),
                     at: Instant::now(),
                     app_pid: frontmost_pid,
                 });
@@ -675,11 +879,11 @@ fn finish_recording_and_process(app: AppHandle) {
             id: Uuid::new_v4().to_string(),
             timestamp: Utc::now().to_rfc3339(),
             raw_text: sanitized_stt,
-            final_text: cleaned.text.clone(),
+            final_text: final_text.clone(),
             cleanup_source: cleaned.source,
             inject_outcome,
             metrics: PipelineMetrics {
-                record_ms: captured.duration_ms,
+                record_ms: captured_duration_ms,
                 stt_ms: stt.elapsed_ms,
                 cleanup_ms: cleaned.elapsed_ms,
                 inject_ms,
@@ -714,24 +918,149 @@ fn finish_recording_and_process(app: AppHandle) {
             PipelinePhase::Done,
             done_msg,
             done_code,
-            Some(cleaned.text),
+            Some(final_text.clone()),
             Some(process_ms),
             Some(cleaned.source),
         );
         guard.disarm();
 
-        schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(1250));
+        let reset_delay = if pending_return_payload.is_some() {
+            Duration::from_millis(3400)
+        } else if inject_note_code == Some("copied_no_field") {
+            Duration::from_millis(2400)
+        } else {
+            Duration::from_millis(1250)
+        };
+        schedule_reset_to_idle(app.clone(), gen, reset_delay);
+
+        if let (Some(payload), Some(target)) = (pending_return_payload, anchored_target) {
+            spawn_return_to_target_watcher(app.clone(), target, payload, final_text, ui_lang);
+        }
+
+        // If the user pressed the hotkey again while we were transcribing/cleaning,
+        // start their queued follow-up recording immediately without dropping a word.
+        maybe_start_queued_recording(&app);
+    });
+}
+
+fn maybe_start_queued_recording(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let queued = st.queued_recording.lock().ok().and_then(|mut g| g.take());
+    if let Some(from_hold) = queued {
+        if !from_hold || st.is_hotkey_still_held() {
+            let _ = begin_recording(app, from_hold);
+        }
+    }
+}
+
+/// Watches briefly (max 10 s, 250 ms cadence, immediately cancelled on new dictation or
+/// clipboard change) for the user to return to their anchored window/tab so dicta can
+/// auto-paste the held dictation the moment the original input is focused again.
+fn spawn_return_to_target_watcher(
+    app: AppHandle,
+    target: macos::target_anchor::DictationTarget,
+    expected_payload: String,
+    final_text: String,
+    ui_lang: ResolvedUiLanguage,
+) {
+    let watch_gen = app
+        .state::<AppState>()
+        .return_watch_gen
+        .fetch_add(1, Ordering::SeqCst)
+        + 1;
+
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+
+            let st = app.state::<AppState>();
+            if st.return_watch_gen.load(Ordering::SeqCst) != watch_gen {
+                break;
+            }
+            if st.current_phase() == PipelinePhase::Recording {
+                break;
+            }
+
+            let target_clone = target.clone();
+            let returned = tauri::async_runtime::spawn_blocking(move || {
+                macos::target_anchor::has_returned_to_target(&target_clone)
+            })
+            .await
+            .unwrap_or(false);
+
+            if !returned {
+                continue;
+            }
+
+            // Re-check generation right before pasting
+            if st.return_watch_gen.load(Ordering::SeqCst) != watch_gen {
+                break;
+            }
+
+            let payload_clone = expected_payload.clone();
+            let pasted = tauri::async_runtime::spawn_blocking(move || {
+                paste_if_clipboard_matches(&payload_clone, ui_lang)
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(false);
+
+            if pasted {
+                let st = app.state::<AppState>();
+                if let Ok(mut last_guard) = st.last_injection.lock() {
+                    *last_guard = Some(LastInjection {
+                        text: final_text.clone(),
+                        at: Instant::now(),
+                        app_pid: target.pid,
+                    });
+                }
+                let msg = match ui_lang {
+                    ResolvedUiLanguage::En => "Pasted".to_string(),
+                    ResolvedUiLanguage::Es => "Pegado".to_string(),
+                };
+                let gen = st.set_phase(
+                    &app,
+                    PipelinePhase::Done,
+                    Some(msg),
+                    Some("pasted".to_string()),
+                    Some(final_text),
+                    None,
+                    None,
+                );
+                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(1100));
+            }
+            break;
+        }
     });
 }
 
 fn spawn_level_emitter(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
-            let (phase, level) = {
+            let (phase, level, stream_errored) = {
                 let st = app.state::<AppState>();
-                (st.current_phase(), st.capturer.current_level())
+                (
+                    st.current_phase(),
+                    st.capturer.current_level(),
+                    st.capturer.has_stream_error(),
+                )
             };
             if phase != PipelinePhase::Recording {
+                let _ = app.emit("audio-level", 0.0f32);
+                break;
+            }
+            if stream_errored {
+                let st = app.state::<AppState>();
+                let ui_lang = st.resolved_ui_language();
+                st.capturer.cancel();
+                let msg = match ui_lang {
+                    ResolvedUiLanguage::En => "Microphone disconnected".to_string(),
+                    ResolvedUiLanguage::Es => "Micrófono desconectado".to_string(),
+                };
+                let gen =
+                    st.set_phase(&app, PipelinePhase::Error, Some(msg), None, None, None, None);
+                schedule_reset_to_idle(app.clone(), gen, Duration::from_millis(2600));
                 let _ = app.emit("audio-level", 0.0f32);
                 break;
             }
@@ -752,22 +1081,50 @@ fn schedule_reset_to_idle(app: AppHandle, expected_gen: u64, delay: Duration) {
 }
 
 fn handle_hotkey_event(app: AppHandle, evt: HotkeyEvent) {
+    let st = app.state::<AppState>();
+    let phase = st.current_phase();
     match evt {
         HotkeyEvent::HoldDown => {
-            let _ = begin_recording(&app, true);
+            if matches!(phase, PipelinePhase::Transcribing | PipelinePhase::Cleaning) {
+                if let Ok(mut q) = st.queued_recording.lock() {
+                    *q = Some(true);
+                }
+            } else {
+                let _ = begin_recording(&app, true);
+            }
         }
         HotkeyEvent::HoldUp => {
+            if let Ok(mut q) = st.queued_recording.lock() {
+                if *q == Some(true) {
+                    *q = None;
+                }
+            }
             finish_recording_and_process(app);
         }
         HotkeyEvent::Toggle => {
-            let phase = app.state::<AppState>().current_phase();
             if phase == PipelinePhase::Recording {
                 finish_recording_and_process(app);
+            } else if matches!(phase, PipelinePhase::Transcribing | PipelinePhase::Cleaning) {
+                if let Ok(mut q) = st.queued_recording.lock() {
+                    *q = Some(false);
+                }
             } else if matches!(
                 phase,
                 PipelinePhase::Idle | PipelinePhase::Done | PipelinePhase::Error
             ) {
                 let _ = begin_recording(&app, false);
+            }
+        }
+        HotkeyEvent::Cancel => {
+            if let Ok(mut q) = st.queued_recording.lock() {
+                *q = None;
+            }
+            if phase == PipelinePhase::Recording {
+                st.capturer.cancel();
+                if let Ok(mut target_guard) = st.active_target.lock() {
+                    *target_guard = None;
+                }
+                st.abort_to_idle(&app);
             }
         }
     }
@@ -804,6 +1161,8 @@ fn save_config(
     let old_cfg = state.snapshot_config();
     let old_model_path = old_cfg.resolved_model_path(&state.models_dir);
     let new_model_path = new_config.resolved_model_path(&state.models_dir);
+    let old_cleanup_path = old_cfg.resolved_cleanup_model_path(&state.models_dir);
+    let new_cleanup_path = new_config.resolved_cleanup_model_path(&state.models_dir);
 
     new_config.save(&state.config_path)?;
     if let Ok(mut guard) = state.config.write() {
@@ -812,6 +1171,46 @@ fn save_config(
 
     if old_model_path != new_model_path {
         state.whisper.invalidate_cache();
+        if new_model_path.is_file() {
+            let whisper_warm = Arc::clone(&state.whisper);
+            let stt_path = new_model_path.clone();
+            tauri::async_runtime::spawn_blocking(move || whisper_warm.preload(&stt_path));
+        }
+    }
+
+    // Mutually exclusive resource discipline: when the user switches to an external
+    // server, rules-only mode, or disables cleanup, immediately unload any resident
+    // in-app GGUF so unified RAM is never held by two LLM runtimes at once.
+    let was_in_app = old_cfg.should_use_in_app_llm();
+    let use_in_app = new_config.should_use_in_app_llm();
+    if !use_in_app {
+        if was_in_app || local_llm::is_loaded() {
+            tauri::async_runtime::spawn_blocking(local_llm::unload_any);
+        }
+    } else {
+        let model_changed = old_cleanup_path != new_cleanup_path;
+        let prompt_changed = old_cfg.cleanup_intensity != new_config.cleanup_intensity
+            || old_cfg.custom_words != new_config.custom_words;
+        if !was_in_app || model_changed || prompt_changed {
+            let old_p = if model_changed {
+                Some(old_cleanup_path.clone())
+            } else {
+                None
+            };
+            let warm_path = new_cleanup_path.clone();
+            let warm_prompt = cleanup_with_glossary(
+                cleanup_system_prompt(new_config.cleanup_intensity),
+                &new_config.custom_words,
+            );
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Some(p) = old_p {
+                    local_llm::unload(&p);
+                }
+                if warm_path.is_file() {
+                    local_llm::preload_with_prompt(&warm_path, warm_prompt);
+                }
+            });
+        }
     }
 
     let resolved_lang = new_config.ui_language.resolve(&macos::preferred_languages());
@@ -855,6 +1254,89 @@ fn clear_history(state: State<'_, AppState>) {
     if let Ok(mut guard) = state.history.lock() {
         guard.clear();
     }
+}
+
+#[derive(serde::Serialize)]
+pub struct LearningResult {
+    pub config: AppConfig,
+    pub record: DictationRecord,
+    pub learned: Vec<LearnedReplacement>,
+}
+
+/// Stores a correction made by the user in the History tab. Only single-word
+/// substitutions are learned; the edited text itself also replaces that
+/// history entry so the next dictation can be compared against it.
+#[tauri::command]
+fn learn_from_correction(
+    state: State<'_, AppState>,
+    record_id: String,
+    edited_text: String,
+) -> Result<LearningResult, String> {
+    let edited = edited_text.trim();
+    if edited.is_empty() {
+        return Err(match state.resolved_ui_language() {
+            ResolvedUiLanguage::En => "Edited text is empty".to_string(),
+            ResolvedUiLanguage::Es => "El texto editado está vacío".to_string(),
+        });
+    }
+
+    let raw_text = {
+        let guard = state.history.lock().map_err(|_| {
+            match state.resolved_ui_language() {
+                ResolvedUiLanguage::En => "History lock poisoned",
+                ResolvedUiLanguage::Es => "Historial bloqueado internamente",
+            }
+            .to_string()
+        })?;
+        guard
+            .iter()
+            .find(|r| r.id == record_id)
+            .map(|r| r.raw_text.clone())
+            .ok_or_else(|| match state.resolved_ui_language() {
+                ResolvedUiLanguage::En => "History entry not found".to_string(),
+                ResolvedUiLanguage::Es => "Entrada del historial no encontrada".to_string(),
+            })?
+    };
+
+    let pairs = learn_replacements(&raw_text, edited);
+    let mut cfg = state.snapshot_config();
+    for pair in &pairs {
+        cfg.add_learned_replacement(&pair.from, &pair.to);
+    }
+    cfg.save(&state.config_path)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+
+    let mut record = {
+        let guard = state.history.lock().map_err(|_| {
+            match state.resolved_ui_language() {
+                ResolvedUiLanguage::En => "History lock poisoned",
+                ResolvedUiLanguage::Es => "Historial bloqueado internamente",
+            }
+            .to_string()
+        })?;
+        guard
+            .iter()
+            .find(|r| r.id == record_id)
+            .cloned()
+            .ok_or_else(|| match state.resolved_ui_language() {
+                ResolvedUiLanguage::En => "History entry not found".to_string(),
+                ResolvedUiLanguage::Es => "Entrada del historial no encontrada".to_string(),
+            })?
+    };
+    record.final_text = edited.to_string();
+    if let Ok(mut guard) = state.history.lock() {
+        if let Some(existing) = guard.iter_mut().find(|r| r.id == record_id) {
+            *existing = record.clone();
+        }
+    }
+
+    Ok(LearningResult {
+        config: cfg,
+        record,
+        learned: pairs,
+    })
 }
 
 #[tauri::command]
@@ -952,6 +1434,99 @@ fn delete_model(
 }
 
 #[tauri::command]
+fn list_cleanup_models(state: State<'_, AppState>) -> Vec<ModelStatus> {
+    models::list_cleanup_models_status(&state.models_dir)
+}
+
+#[tauri::command]
+async fn download_cleanup_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<String, String> {
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = state.active_download.lock() {
+        *guard = Some(ActiveDownload {
+            model_id: model_id.clone(),
+            cancel: Arc::clone(&cancel_flag),
+        });
+    }
+
+    let models_dir = state.models_dir.clone();
+    let ui_lang = state.resolved_ui_language();
+    let res =
+        models::download_model(app.clone(), models_dir, model_id.clone(), cancel_flag, ui_lang)
+            .await;
+
+    if let Ok(mut guard) = state.active_download.lock() {
+        *guard = None;
+    }
+
+    let path = res?;
+
+    let mut cfg = state.snapshot_config();
+    cfg.cleanup_provider = CleanupProvider::InApp;
+    cfg.cleanup_model_id = model_id;
+    cfg.custom_cleanup_model_path = None;
+    let _ = cfg.save(&state.config_path);
+    let warm_prompt = cleanup_with_glossary(
+        cleanup_system_prompt(cfg.cleanup_intensity),
+        &cfg.custom_words,
+    );
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg;
+    }
+
+    // Load the freshly downloaded GGUF now, so the first dictation after the
+    // download doesn't pay the model-load cost.
+    let warm_path = path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        local_llm::preload_with_prompt(&warm_path, warm_prompt);
+    });
+
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn delete_cleanup_model(
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<DeleteModelResult, String> {
+    let ui_lang = state.resolved_ui_language();
+    let pipeline_busy = matches!(
+        state.current_phase(),
+        PipelinePhase::Recording | PipelinePhase::Transcribing | PipelinePhase::Cleaning
+    );
+    let active_download_id = state
+        .active_download
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|d| d.model_id.clone()));
+
+    let mut cfg = state.snapshot_config();
+    let result = models::delete_cleanup_model_and_reconcile(
+        &state.models_dir,
+        &state.config_path,
+        &mut cfg,
+        &model_id,
+        active_download_id.as_deref(),
+        pipeline_busy,
+        ui_lang,
+        |target_path, was_active| {
+            if was_active {
+                crate::pipeline::local_llm::unload(target_path);
+            }
+        },
+    )?;
+
+    if let Ok(mut guard) = state.config.write() {
+        *guard = result.config.clone();
+    }
+
+    Ok(result)
+}
+
+#[tauri::command]
 fn get_permissions(state: State<'_, AppState>) -> PermissionsStatus {
     let accessibility = macos::is_accessibility_trusted();
     let hotkey_active = state
@@ -989,9 +1564,16 @@ fn open_system_settings(state: State<'_, AppState>, pane: String) -> Result<(), 
 }
 
 #[tauri::command]
-async fn get_ollama_status(state: State<'_, AppState>) -> Result<OllamaStatus, String> {
-    let cfg = state.snapshot_config();
-    Ok(check_ollama_status(&cfg.ollama_url).await)
+async fn detect_external_llm_servers() -> Vec<ExternalLlmProbe> {
+    external_llm::detect_local_servers().await
+}
+
+#[tauri::command]
+async fn probe_external_llm_server(
+    url: String,
+    api_key: Option<String>,
+) -> ExternalLlmProbe {
+    external_llm::probe_server(&url, api_key.as_deref().unwrap_or("")).await
 }
 
 #[tauri::command]
@@ -1002,12 +1584,11 @@ async fn test_cleanup(
 ) -> Result<CleanupResult, String> {
     let cfg = state.snapshot_config();
     let ui_lang = state.resolved_ui_language();
-    Ok(clean_transcript(
+    Ok(clean_transcript_for_config(
         &sample_text,
-        true,
-        intensity.unwrap_or(cfg.cleanup_intensity),
-        &cfg.ollama_url,
-        &cfg.ollama_model,
+        &cfg,
+        &state.models_dir,
+        Some(intensity.unwrap_or(cfg.cleanup_intensity)),
         ui_lang,
     )
     .await)
@@ -1027,6 +1608,16 @@ fn stop_dictation(app: AppHandle) {
 fn cancel_dictation(app: AppHandle, state: State<'_, AppState>) {
     state.capturer.cancel();
     state.abort_to_idle(&app);
+}
+
+#[tauri::command]
+fn get_app_meta() -> updater::AppMeta {
+    updater::current_app_meta()
+}
+
+#[tauri::command]
+async fn check_github_latest_release() -> Result<updater::ReleaseCheckResult, String> {
+    updater::check_github_latest_release().await
 }
 
 #[tauri::command]
@@ -1059,17 +1650,17 @@ fn tray_labels(lang: ResolvedUiLanguage) -> TrayLabels {
     match lang {
         ResolvedUiLanguage::En => TrayLabels {
             toggle: "Start / Stop Dictation",
-            open: "Open dicta…",
+            open: "Open Dicta…",
             center_hud: "Center Floating HUD",
-            quit: "Quit dicta",
-            tooltip: "dicta — Local dictation",
+            quit: "Quit Dicta",
+            tooltip: "Dicta — Local dictation",
         },
         ResolvedUiLanguage::Es => TrayLabels {
             toggle: "Iniciar / Detener dictado",
-            open: "Abrir dicta…",
+            open: "Abrir Dicta…",
             center_hud: "Centrar HUD flotante",
-            quit: "Salir de dicta",
-            tooltip: "dicta — Dictado local",
+            quit: "Salir de Dicta",
+            tooltip: "Dicta — Dictado local",
         },
     }
 }
@@ -1155,9 +1746,18 @@ fn setup_tray(app: &tauri::App, lang: ResolvedUiLanguage) -> Result<(), Box<dyn 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // whisper.cpp and llama.cpp link separate ggml Metal backends whose
+    // residency-set bookkeeping collides at process exit. Both honor this
+    // variable; short correction prompts don't need residency sets.
+    if std::env::var_os("GGML_METAL_NO_RESIDENCY").is_none() {
+        std::env::set_var("GGML_METAL_NO_RESIDENCY", "1");
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -1168,6 +1768,31 @@ pub fn run() {
             let _ = std::fs::create_dir_all(&models_dir);
 
             let loaded_config = AppConfig::load(&config_path);
+            let whisper_engine = Arc::new(WhisperEngine::new());
+
+            // Sequential Metal warmup in ONE background task: warms Whisper first (so
+            // dictation is ready fastest without SSD/shader-compilation contention), then
+            // warms the in-app GGUF ONLY when `cleanup_provider == InApp`.
+            let warm_cfg = loaded_config.clone();
+            let warm_models_dir = models_dir.clone();
+            let whisper_warm = Arc::clone(&whisper_engine);
+            tauri::async_runtime::spawn_blocking(move || {
+                let warm_stt_path = warm_cfg.resolved_model_path(&warm_models_dir);
+                if warm_stt_path.is_file() {
+                    whisper_warm.preload(&warm_stt_path);
+                }
+                if warm_cfg.should_use_in_app_llm() {
+                    let warm_path = warm_cfg.resolved_cleanup_model_path(&warm_models_dir);
+                    if warm_path.is_file() {
+                        let warm_prompt = cleanup_with_glossary(
+                            cleanup_system_prompt(warm_cfg.cleanup_intensity),
+                            &warm_cfg.custom_words,
+                        );
+                        local_llm::preload_with_prompt(&warm_path, warm_prompt);
+                    }
+                }
+            });
+
             let initial_hud_mode = loaded_config.hud_idle_mode;
             let initial_ui_lang = loaded_config
                 .ui_language
@@ -1182,16 +1807,25 @@ pub fn run() {
                 },
             ));
 
+            // Re-enable CGEventTap automatically whenever the MacBook wakes from sleep.
+            let wake_hotkey = Arc::clone(&hotkey_mgr);
+            macos::register_wake_observer(move || {
+                wake_hotkey.reenable_tap();
+            });
+
             let state = AppState {
                 config: config_arc,
                 config_path,
                 models_dir,
                 capturer: Arc::new(AudioCapturer::new()),
-                whisper: Arc::new(WhisperEngine::new()),
+                whisper: whisper_engine,
                 tracker: Arc::new(PipelineStateTracker::new()),
                 hud_vis_gen: Arc::new(AtomicU64::new(0)),
                 history: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_HISTORY))),
                 last_injection: Arc::new(Mutex::new(None)),
+                active_target: Mutex::new(None),
+                return_watch_gen: Arc::new(AtomicU64::new(0)),
+                queued_recording: Mutex::new(None),
                 active_download: Arc::new(Mutex::new(None)),
                 hotkey_manager: Mutex::new(Some(hotkey_mgr)),
             };
@@ -1228,24 +1862,31 @@ pub fn run() {
             get_pipeline_state,
             get_history,
             clear_history,
+            learn_from_correction,
             list_models,
             download_whisper_model,
             cancel_model_download,
             delete_model,
+            list_cleanup_models,
+            download_cleanup_model,
+            delete_cleanup_model,
             get_permissions,
             request_accessibility_permission,
             request_microphone_permission,
             request_microphone_probe,
             open_system_settings,
-            get_ollama_status,
+            detect_external_llm_servers,
+            probe_external_llm_server,
             test_cleanup,
             start_dictation,
             stop_dictation,
             cancel_dictation,
+            get_app_meta,
+            check_github_latest_release,
             copy_text_to_clipboard,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running dicta");
+        .expect("error while running Dicta");
 }
 
 #[cfg(test)]
@@ -1368,10 +2009,10 @@ mod tests {
     fn tray_labels_match_resolved_language() {
         let en = tray_labels(ResolvedUiLanguage::En);
         assert_eq!(en.toggle, "Start / Stop Dictation");
-        assert_eq!(en.quit, "Quit dicta");
+        assert_eq!(en.quit, "Quit Dicta");
 
         let es = tray_labels(ResolvedUiLanguage::Es);
         assert_eq!(es.toggle, "Iniciar / Detener dictado");
-        assert_eq!(es.quit, "Salir de dicta");
+        assert_eq!(es.quit, "Salir de Dicta");
     }
 }

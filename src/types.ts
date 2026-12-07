@@ -10,6 +10,7 @@ export type LanguageChoice = "auto" | "es" | "en";
 export type UiLanguage = "system" | "en" | "es";
 export type ResolvedUiLanguage = "en" | "es";
 export type CleanupIntensity = "none" | "light" | "medium";
+export type CleanupProvider = "in_app" | "external_server" | "rules_only";
 export type HudIdleMode = "hidden" | "minimal_bar";
 export type ThemePreference = "system" | "light" | "dark";
 
@@ -24,15 +25,44 @@ export type PipelinePhase =
 export type CleanupSource =
   | "raw"
   | "deterministic"
-  | "ollama"
+  | "local_model"
+  | "local_model_missing"
+  | "external_server"
+  | "external_server_unavailable"
   | "drift_fallback"
+  // Legacy sources kept so old history entries still render.
+  | "ollama"
   | "ollama_unavailable_fallback";
+
+export interface ExternalLlmModel {
+  id: string;
+  loaded: boolean;
+}
+
+export interface ExternalLlmProbe {
+  reachable: boolean;
+  base_url: string;
+  server_label: string;
+  models: ExternalLlmModel[];
+  error: string | null;
+}
 
 export type InjectOutcome = "pasted" | "copied_only" | "empty";
 
 export interface SystemLocaleInfo {
   preferred_languages: string[];
   resolved: ResolvedUiLanguage;
+}
+
+export interface LearnedReplacement {
+  from: string;
+  to: string;
+}
+
+export interface LearningResult {
+  config: AppConfig;
+  record: DictationRecord;
+  learned: LearnedReplacement[];
 }
 
 export interface AppConfig {
@@ -43,9 +73,16 @@ export interface AppConfig {
   custom_model_path: string | null;
   cleanup_enabled: boolean;
   cleanup_intensity: CleanupIntensity;
-  ollama_url: string;
-  ollama_model: string;
+  cleanup_provider: CleanupProvider;
+  cleanup_model_id: string;
+  custom_cleanup_model_path: string | null;
+  external_llm_url: string;
+  external_llm_model: string;
+  external_llm_api_key: string;
+  custom_words: string[];
+  learned_replacements: LearnedReplacement[];
   auto_paste: boolean;
+  anchor_target_on_start: boolean;
   hud_idle_mode: HudIdleMode;
   ui_language: UiLanguage;
   onboarding_completed: boolean;
@@ -88,6 +125,7 @@ export interface ModelSpec {
   url: string;
   size_mb: number;
   summary: string;
+  license: string;
   recommended: boolean;
 }
 
@@ -127,18 +165,30 @@ export interface PermissionsStatus {
   hotkey_active: boolean;
 }
 
-export interface OllamaStatus {
-  available: boolean;
-  url: string;
-  models: string[];
-  recommended_model: string | null;
-}
-
 export interface CleanupResult {
   text: string;
   source: CleanupSource;
   elapsed_ms: number;
   note: string | null;
+}
+
+export type InstallChannel = "homebrew" | "direct" | "dev";
+
+export interface AppMeta {
+  version: string;
+  install_channel: InstallChannel;
+  upgrade_command: string | null;
+  releases_url: string;
+}
+
+export interface ReleaseCheckResult {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  install_channel: InstallChannel;
+  release_url: string;
+  upgrade_command: string | null;
+  notes: string | null;
 }
 
 export const HOTKEY_CHOICES: HotkeyChoice[] = [
