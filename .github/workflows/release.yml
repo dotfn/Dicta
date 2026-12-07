@@ -143,13 +143,12 @@ jobs:
             version "${VERSION}"
             sha256 "${DMG_SHA256}"
 
-            url "https://github.com/dotfn/Dicta/releases/download/v#{version}/Dicta_#{version}_aarch64.dmg",
-                verified: "github.com/dotfn/Dicta/"
+            url "https://github.com/dotfn/Dicta/releases/download/v#{version}/Dicta_#{version}_aarch64.dmg"
             name "Dicta"
             desc "Local push-to-talk dictation for macOS Apple Silicon"
             homepage "https://github.com/dotfn/Dicta"
 
-            depends_on macos: ">= :sonoma"
+            depends_on macos: :sonoma
             depends_on arch: :arm64
 
             livecheck do
