@@ -76,7 +76,37 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
         </div>
       </div>
 
-      {/* Zero-reflow 100cqw expanding horizontal accordion (desktop) / smooth grid accordion (mobile) */}
+      {/* Touch/mobile zero-layout-shift selector (visible below 1024px) */}
+      <div
+        className="l-rc-mobile-tabs"
+        role="tablist"
+        aria-label={t.projectsAria}
+      >
+        {t.projects.map((project) => {
+          const isOpen = project.id === activeId;
+          return (
+            <button
+              key={project.id}
+              type="button"
+              role="tab"
+              aria-selected={isOpen}
+              className={`l-rc-mobile-tab ${isOpen ? "is-active" : ""}`}
+              onClick={() => setActiveId(project.id)}
+            >
+              <img
+                src={project.icon}
+                alt=""
+                width={20}
+                height={20}
+                className="l-rc-mobile-tab__icon"
+              />
+              <span>{project.name}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Zero-reflow 100cqw expanding horizontal accordion (desktop) / zero-shift stacked grid (mobile) */}
       <div
         className="l-rc-deck"
         style={{ ["--rc-siblings" as string]: Math.max(1, t.projects.length - 1) }}
@@ -90,7 +120,7 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
               key={project.id}
               className={`l-rc-card ${isOpen ? "is-open" : ""}`}
             >
-              {/* Always-mounted collapsed spine button */}
+              {/* Always-mounted collapsed spine button (desktop) */}
               <button
                 type="button"
                 className="l-rc-card__trigger"
@@ -122,39 +152,60 @@ export function CreatorProjects({ locale }: CreatorProjectsProps) {
                 aria-hidden={!isOpen || undefined}
               >
                 <div className="l-rc-card__expanded">
-                  <div className="l-rc-card__top">
-                    <div className="l-rc-card__id">
-                      <img
-                        src={project.icon}
-                        alt=""
-                        width={44}
-                        height={44}
-                        className="l-rc-card__icon"
-                      />
-                      <div>
-                        <div className="l-rc-card__title-row">
-                          <h3 className="l-rc-card__name">{project.name}</h3>
-                          <span className="l-rc-card__year">{project.year}</span>
+                  <div className="l-rc-card__main">
+                    <div className="l-rc-card__info">
+                      <div className="l-rc-card__top">
+                        <div className="l-rc-card__id">
+                          <img
+                            src={project.icon}
+                            alt=""
+                            width={40}
+                            height={40}
+                            className="l-rc-card__icon"
+                          />
+                          <div>
+                            <div className="l-rc-card__title-row">
+                              <h3 className="l-rc-card__name">{project.name}</h3>
+                              <span className="l-rc-card__year">{project.year}</span>
+                            </div>
+                            <p className="l-rc-card__cat">{project.category}</p>
+                          </div>
                         </div>
-                        <p className="l-rc-card__cat">{project.category}</p>
+                      </div>
+
+                      <p className="l-rc-card__desc">{project.description}</p>
+
+                      <div className="l-rc-card__proofs">
+                        {project.proof.map((item) => (
+                          <span key={item} className="l-rc-proof">
+                            {item}
+                          </span>
+                        ))}
                       </div>
                     </div>
 
+                    <a
+                      href={project.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      tabIndex={isOpen ? 0 : -1}
+                      className="l-rc-card__hero-frame"
+                      aria-label={`${project.name} — ${t.visitLabel}`}
+                    >
+                      <img
+                        src={project.heroImage}
+                        alt={isOpen ? project.heroAlt : ""}
+                        width={1440}
+                        height={900}
+                        className="l-rc-card__hero-img"
+                      />
+                    </a>
+                  </div>
+
+                  <div className="l-rc-card__foot">
                     <span className="l-rc-card__highlight">
                       {project.highlight}
                     </span>
-                  </div>
-
-                  <p className="l-rc-card__desc">{project.description}</p>
-
-                  <div className="l-rc-card__foot">
-                    <div className="l-rc-card__proofs">
-                      {project.proof.map((item) => (
-                        <span key={item} className="l-rc-proof">
-                          {item}
-                        </span>
-                      ))}
-                    </div>
 
                     <div className="l-rc-card__links">
                       <a

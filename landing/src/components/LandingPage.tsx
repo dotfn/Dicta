@@ -136,13 +136,6 @@ export function LandingPage() {
     },
   ];
 
-  const showcaseCaption =
-    appView === "general"
-      ? t.showcase.captionGeneral
-      : appView === "models"
-        ? t.showcase.captionModels
-        : t.showcase.captionCleanup;
-
   return (
     <div id="top" className="l-page">
       <a className="l-skip" href="#main">
@@ -323,7 +316,14 @@ export function LandingPage() {
                   ) : (
                     <Copy size={14} strokeWidth={2} aria-hidden="true" />
                   )}
-                  <span>{brewCopied ? t.hero.brewCopied : t.hero.brewCopy}</span>
+                  <span className="l-label-stack">
+                    <span className={brewCopied ? "is-hidden" : ""} aria-hidden={brewCopied || undefined}>
+                      {t.hero.brewCopy}
+                    </span>
+                    <span className={brewCopied ? "" : "is-hidden"} aria-hidden={!brewCopied || undefined}>
+                      {t.hero.brewCopied}
+                    </span>
+                  </span>
                 </button>
               </div>
             </div>
@@ -463,7 +463,26 @@ export function LandingPage() {
               </div>
             </Reveal>
 
-            <p className="l-showcase-caption">{showcaseCaption}</p>
+            <div className="l-showcase-caption-stack">
+              {(
+                [
+                  { view: "general" as const, text: t.showcase.captionGeneral },
+                  { view: "models" as const, text: t.showcase.captionModels },
+                  { view: "cleanup" as const, text: t.showcase.captionCleanup },
+                ]
+              ).map((item) => {
+                const active = item.view === appView;
+                return (
+                  <p
+                    key={item.view}
+                    aria-hidden={!active || undefined}
+                    className={`l-showcase-caption ${active ? "is-active" : ""}`}
+                  >
+                    {item.text}
+                  </p>
+                );
+              })}
+            </div>
           </div>
         </section>
 
@@ -593,7 +612,14 @@ export function LandingPage() {
                         ) : (
                           <Copy size={14} strokeWidth={2} aria-hidden="true" />
                         )}
-                        <span>{brewCopied ? t.install.copiedLabel : t.install.copyLabel}</span>
+                        <span className="l-label-stack">
+                          <span className={brewCopied ? "is-hidden" : ""} aria-hidden={brewCopied || undefined}>
+                            {t.install.copyLabel}
+                          </span>
+                          <span className={brewCopied ? "" : "is-hidden"} aria-hidden={!brewCopied || undefined}>
+                            {t.install.copiedLabel}
+                          </span>
+                        </span>
                       </button>
                     </div>
                     <p className="l-install-card__note">{t.install.brewNote}</p>

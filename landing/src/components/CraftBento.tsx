@@ -37,7 +37,11 @@ export function CraftBento({ locale }: CraftBentoProps) {
   const [autoPaste, setAutoPaste] = useState<boolean>(true);
   const [cardDark, setCardDark] = useState<boolean>(false);
 
-  const liveCleanedSample = cleanTranscript(t.cleanupCard.rawSample, bentoCleanup);
+  const cleanupSamples: Record<CleanupLevel, string> = {
+    off: cleanTranscript(t.cleanupCard.rawSample, "off"),
+    light: cleanTranscript(t.cleanupCard.rawSample, "light"),
+    medium: cleanTranscript(t.cleanupCard.rawSample, "medium"),
+  };
 
   return (
     <div className="l-bento">
@@ -72,19 +76,22 @@ export function CraftBento({ locale }: CraftBentoProps) {
             </div>
 
             <div className="l-pipe-readout">
-              <div key={activeStep} className="l-pipe-readout__body l-fade-swap">
-                <div className="l-pipe-readout__head">
-                  <span className="l-pipe-readout__title">
-                    {t.pipelineCard.steps[activeStep]!.title}
-                  </span>
-                  <span className="l-pipe-readout__metric">
-                    {t.pipelineCard.steps[activeStep]!.metric}
-                  </span>
-                </div>
-                <p className="l-pipe-readout__detail">
-                  {t.pipelineCard.steps[activeStep]!.detail}
-                </p>
-              </div>
+              {t.pipelineCard.steps.map((step, idx) => {
+                const isActive = activeStep === idx;
+                return (
+                  <div
+                    key={PIPELINE_STEPS[idx]!.key}
+                    aria-hidden={!isActive || undefined}
+                    className={`l-pipe-readout__body ${isActive ? "is-active" : ""}`}
+                  >
+                    <div className="l-pipe-readout__head">
+                      <span className="l-pipe-readout__title">{step.title}</span>
+                      <span className="l-pipe-readout__metric">{step.metric}</span>
+                    </div>
+                    <p className="l-pipe-readout__detail">{step.detail}</p>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -208,9 +215,20 @@ export function CraftBento({ locale }: CraftBentoProps) {
 
               <div className="l-mini-pref__out" aria-live="polite">
                 <Sparkles size={14} strokeWidth={2} className="l-mini-pref__spark" aria-hidden="true" />
-                <span key={bentoCleanup} className="l-fade-swap">
-                  {liveCleanedSample}
-                </span>
+                <div className="l-mini-pref__stack">
+                  {BENTO_CLEANUP_LEVELS.map((lvl) => {
+                    const isActive = bentoCleanup === lvl;
+                    return (
+                      <span
+                        key={lvl}
+                        aria-hidden={!isActive || undefined}
+                        className={`l-mini-pref__text ${isActive ? "is-active" : ""}`}
+                      >
+                        {cleanupSamples[lvl]}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>

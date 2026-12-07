@@ -33,6 +33,8 @@ export interface CreatorProject {
   description: string;
   proof: string[];
   icon: string;
+  heroImage: string;
+  heroAlt: string;
   url: string;
   caseUrl: string;
 }
@@ -478,6 +480,8 @@ export const COPY: Record<Locale, LandingCopy> = {
             "Controlá tus lámparas WiZ desde la compu por UDP en red local, con habitación interactiva en 3D en Three.js y Tauri.",
           proof: ["Tauri + Three.js", "Mac, Win y Linux", "Open source"],
           icon: "/media/dotfn/lumus-control.png",
+          heroImage: "/media/dotfn/lumus-control-hero.png",
+          heroAlt: "Vista principal de lumus-control mostrando la habitación 3D y controles de lámparas WiZ",
           url: "https://lumus-control.vercel.app",
           caseUrl: "https://dotfn.dev/proyectos/lumus-control",
         },
@@ -491,6 +495,8 @@ export const COPY: Record<Locale, LandingCopy> = {
             "Gestor de archivos nativo en SwiftUI con paneles divididos lado a lado, terminal integrada vía SwiftTerm y estado de Git.",
           proof: ["SwiftUI", "Atajos de teclado", "Open source"],
           icon: "/media/dotfn/dotphin.png",
+          heroImage: "/media/dotfn/dotphin-hero.png",
+          heroAlt: "Vista principal de dotphin, gestor de archivos nativo en SwiftUI para macOS",
           url: "https://dotphin.vercel.app",
           caseUrl: "https://dotfn.dev/proyectos/dotphin",
         },
@@ -504,6 +510,8 @@ export const COPY: Record<Locale, LandingCopy> = {
             "Mirá qué fórmulas y casks de Homebrew quedaron atrás y actualizalos en un clic desde la barra de menú sin abrir la terminal.",
           proof: ["Swift / SwiftUI", "Barra de menú", "Open source"],
           icon: "/media/dotfn/brewmenu.png",
+          heroImage: "/media/dotfn/brewmenu-hero.png",
+          heroAlt: "Vista principal de brewmenu mostrando actualizaciones de Homebrew en la barra de menú de macOS",
           url: "https://brewmenu.vercel.app",
           caseUrl: "https://dotfn.dev/proyectos/brewmenu",
         },
@@ -800,6 +808,8 @@ export const COPY: Record<Locale, LandingCopy> = {
             "Control WiZ smart lamps straight from your computer over local UDP with an interactive 3D room in Three.js and Tauri.",
           proof: ["Tauri + Three.js", "Mac, Win & Linux", "Open source"],
           icon: "/media/dotfn/lumus-control.png",
+          heroImage: "/media/dotfn/lumus-control-hero.png",
+          heroAlt: "lumus-control hero showing interactive 3D room and local WiZ lamp controls",
           url: "https://lumus-control.vercel.app",
           caseUrl: "https://dotfn.dev/en/projects/lumus-control",
         },
@@ -813,6 +823,8 @@ export const COPY: Record<Locale, LandingCopy> = {
             "Native SwiftUI file manager with side-by-side split panes, an embedded SwiftTerm terminal, and inline Git status.",
           proof: ["SwiftUI", "Keyboard-first", "Open source"],
           icon: "/media/dotfn/dotphin.png",
+          heroImage: "/media/dotfn/dotphin-hero.png",
+          heroAlt: "dotphin hero showing native SwiftUI split-pane file manager for macOS",
           url: "https://dotphin.vercel.app",
           caseUrl: "https://dotfn.dev/en/projects/dotphin",
         },
@@ -826,6 +838,8 @@ export const COPY: Record<Locale, LandingCopy> = {
             "See outdated Homebrew formulas and casks right in your macOS menu bar and update them in one click without opening a terminal.",
           proof: ["Swift / SwiftUI", "Menu bar", "Open source"],
           icon: "/media/dotfn/brewmenu.png",
+          heroImage: "/media/dotfn/brewmenu-hero.png",
+          heroAlt: "brewmenu hero showing live macOS menu bar popover for Homebrew updates",
           url: "https://brewmenu.vercel.app",
           caseUrl: "https://dotfn.dev/en/projects/brewmenu",
         },

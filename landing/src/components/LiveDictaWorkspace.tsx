@@ -701,17 +701,16 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
               </div>
 
               <div className="l-ws-toolbar__actions">
-                {history.length > 0 && (
-                  <button
-                    type="button"
-                    className={`l-ws-mini-btn ${historyOpen ? "is-active" : ""}`}
-                    aria-expanded={historyOpen}
-                    onClick={() => setHistoryOpen((open) => !open)}
-                  >
-                    <History size={14} strokeWidth={2} aria-hidden="true" />
-                    <span>{t.historyBtn(history.length)}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className={`l-ws-mini-btn ${historyOpen ? "is-active" : ""}`}
+                  aria-expanded={historyOpen}
+                  disabled={history.length === 0}
+                  onClick={() => setHistoryOpen((open) => !open)}
+                >
+                  <History size={14} strokeWidth={2} aria-hidden="true" />
+                  <span className="l-ws-mono-num">{t.historyBtn(history.length)}</span>
+                </button>
                 <button
                   type="button"
                   className="l-ws-mini-btn"
@@ -722,7 +721,14 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
                   ) : (
                     <Copy size={14} strokeWidth={2} aria-hidden="true" />
                   )}
-                  <span>{copied ? t.copied : t.copy}</span>
+                  <span className="l-label-stack">
+                    <span className={copied ? "is-hidden" : ""} aria-hidden={copied || undefined}>
+                      {t.copy}
+                    </span>
+                    <span className={copied ? "" : "is-hidden"} aria-hidden={!copied || undefined}>
+                      {t.copied}
+                    </span>
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -753,36 +759,43 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
                 className="l-ws-textarea"
               />
 
-              {partialText && (
-                <p className="l-ws-partial" aria-live="polite">
-                  {partialText}
-                </p>
-              )}
-
-              {lastRecord && (
-                <div className="l-ws-diff-bar">
-                  <Sparkles size={14} strokeWidth={2} className="l-ws-diff-bar__icon" aria-hidden="true" />
-                  <div className="l-ws-diff-bar__content">
-                    <div className="l-ws-diff-bar__meta">
-                      <span className={`l-ws-source-pill l-ws-source-pill--${lastRecord.cleanupSource}`}>
-                        {t.cleanupSourceLabels[lastRecord.cleanupSource]}
-                      </span>
-                      <span className="l-ws-latency">
-                        {t.stageTiming(lastRecord.metrics.sttMs, lastRecord.metrics.cleanupMs)}
-                      </span>
-                    </div>
-                    <p className="l-ws-diff-bar__text">
-                      {lastRecord.rawText !== lastRecord.finalText ? (
-                        <>
-                          <strong>{t.rawPrefix}</strong> {lastRecord.rawText}
-                        </>
-                      ) : (
-                        t.unchangedNote
-                      )}
-                    </p>
+              {/* Permanent fixed-height status slot prevents layout shift across partial / diff / idle states */}
+              <div className="l-ws-status-slot" aria-live="polite">
+                {partialText ? (
+                  <div className="l-ws-diff-bar l-ws-diff-bar--partial">
+                    <Sparkles size={14} strokeWidth={2} className="l-ws-diff-bar__icon" aria-hidden="true" />
+                    <p className="l-ws-partial">{partialText}</p>
                   </div>
-                </div>
-              )}
+                ) : lastRecord ? (
+                  <div className="l-ws-diff-bar">
+                    <Sparkles size={14} strokeWidth={2} className="l-ws-diff-bar__icon" aria-hidden="true" />
+                    <div className="l-ws-diff-bar__content">
+                      <div className="l-ws-diff-bar__meta">
+                        <span className={`l-ws-source-pill l-ws-source-pill--${lastRecord.cleanupSource}`}>
+                          {t.cleanupSourceLabels[lastRecord.cleanupSource]}
+                        </span>
+                        <span className="l-ws-latency">
+                          {t.stageTiming(lastRecord.metrics.sttMs, lastRecord.metrics.cleanupMs)}
+                        </span>
+                      </div>
+                      <p className="l-ws-diff-bar__text">
+                        {lastRecord.rawText !== lastRecord.finalText ? (
+                          <>
+                            <strong>{t.rawPrefix}</strong> {lastRecord.rawText}
+                          </>
+                        ) : (
+                          t.unchangedNote
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="l-ws-diff-bar l-ws-diff-bar--idle">
+                    <Mic size={14} strokeWidth={2} className="l-ws-diff-bar__icon" aria-hidden="true" />
+                    <p className="l-ws-diff-bar__text">{t.keyboardHint}</p>
+                  </div>
+                )}
+              </div>
 
               {historyOpen && history.length > 0 && (
                 <div className="l-ws-history" role="region" aria-label={t.historyTitle}>
@@ -978,14 +991,31 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
             </span>
             <span className="l-fn-key__text">
               <Mic size={16} strokeWidth={2.2} aria-hidden="true" />
-              <span>
-                {triggerMode === "hold"
-                  ? isActiveRecording
-                    ? t.keyActionHolding
-                    : t.keyActionHold
-                  : isActiveRecording
-                    ? t.keyActionToggleStop
-                    : t.keyActionToggleStart}
+              <span className="l-label-stack">
+                <span
+                  className={triggerMode === "hold" && !isActiveRecording ? "" : "is-hidden"}
+                  aria-hidden={!(triggerMode === "hold" && !isActiveRecording) || undefined}
+                >
+                  {t.keyActionHold}
+                </span>
+                <span
+                  className={triggerMode === "hold" && isActiveRecording ? "" : "is-hidden"}
+                  aria-hidden={!(triggerMode === "hold" && isActiveRecording) || undefined}
+                >
+                  {t.keyActionHolding}
+                </span>
+                <span
+                  className={triggerMode === "toggle" && !isActiveRecording ? "" : "is-hidden"}
+                  aria-hidden={!(triggerMode === "toggle" && !isActiveRecording) || undefined}
+                >
+                  {t.keyActionToggleStart}
+                </span>
+                <span
+                  className={triggerMode === "toggle" && isActiveRecording ? "" : "is-hidden"}
+                  aria-hidden={!(triggerMode === "toggle" && isActiveRecording) || undefined}
+                >
+                  {t.keyActionToggleStop}
+                </span>
               </span>
             </span>
           </button>
@@ -1068,29 +1098,33 @@ export function LiveDictaWorkspace({ locale }: LiveDictaWorkspaceProps) {
                       )}
             </p>
           </div>
-          {modelStatus !== "ready" && (
-            <button
-              type="button"
-              className="l-ws-preload-btn"
-              disabled={modelStatus === "loading"}
-              onClick={handlePreloadModel}
-            >
-              {modelStatus === "loading" ? (
-                <Loader2 size={14} strokeWidth={2.2} className="l-spin" aria-hidden="true" />
-              ) : modelStatus === "error" ? (
-                <RotateCcw size={14} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <Download size={14} strokeWidth={2} aria-hidden="true" />
-              )}
-              <span>
-                {modelStatus === "loading"
-                  ? t.preloadingBtn(modelProgress)
+          <button
+            type="button"
+            className={`l-ws-preload-btn ${modelStatus === "ready" ? "is-ready" : ""}`}
+            disabled={modelStatus === "loading" || modelStatus === "ready"}
+            onClick={handlePreloadModel}
+          >
+            {modelStatus === "loading" ? (
+              <Loader2 size={14} strokeWidth={2.2} className="l-spin" aria-hidden="true" />
+            ) : modelStatus === "ready" ? (
+              <Check size={14} strokeWidth={2.4} aria-hidden="true" />
+            ) : modelStatus === "error" ? (
+              <RotateCcw size={14} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Download size={14} strokeWidth={2} aria-hidden="true" />
+            )}
+            <span className="l-ws-mono-num">
+              {modelStatus === "loading"
+                ? t.preloadingBtn(modelProgress)
+                : modelStatus === "ready"
+                  ? modelDevice === "webgpu"
+                    ? "WebGPU"
+                    : "WASM"
                   : modelStatus === "error"
                     ? t.retryLoadBtn
                     : t.preloadBtn}
-              </span>
-            </button>
-          )}
+            </span>
+          </button>
         </div>
       </div>
     </section>
