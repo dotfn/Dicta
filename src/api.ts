@@ -19,6 +19,7 @@ import type {
   ReleaseCheckResult,
   SystemLocaleInfo,
 } from "./types";
+import { activeModelId, withModel } from "./types";
 
 export function isTauriRuntime(): boolean {
   return (
@@ -67,6 +68,7 @@ let previewConfig: AppConfig = {
   hotkey: "right_option",
   trigger_mode: "hold",
   language: "auto",
+  speech_engine: "whisper",
   model_id: "small",
   custom_model_path: null,
   cleanup_enabled: true,
@@ -79,6 +81,7 @@ let previewConfig: AppConfig = {
   external_llm_api_key: "",
   custom_words: [...DEFAULT_CUSTOM_WORDS],
   learned_replacements: [{ from: "qam", to: "Qwen" }],
+  fix_technical_terms: true,
   auto_paste: true,
   anchor_target_on_start: true,
   hud_idle_mode: "hidden",
@@ -329,7 +332,7 @@ export const api = {
           ? { ...m, installed: true, actual_size_bytes: m.spec.size_mb * 1024 * 1024 }
           : m,
       );
-      previewConfig = { ...previewConfig, model_id: modelId, custom_model_path: null };
+      previewConfig = withModel(previewConfig, modelId);
       return `/preview/${modelId}.bin`;
     }
     return invoke<string>("download_whisper_model", { modelId });
@@ -349,15 +352,15 @@ export const api = {
         m.spec.id === modelId ? { ...m, installed: false, actual_size_bytes: null } : m,
       );
       let switched_to_model_id: string | null = null;
-      if (!previewConfig.custom_model_path && previewConfig.model_id === modelId) {
+      if (activeModelId(previewConfig) === modelId) {
         const fallback =
           previewModels.find((m) => m.installed && m.spec.recommended) ??
           previewModels.find((m) => m.installed);
         if (fallback) {
-          previewConfig = { ...previewConfig, model_id: fallback.spec.id };
+          previewConfig = withModel(previewConfig, fallback.spec.id);
           switched_to_model_id = fallback.spec.id;
         } else {
-          previewConfig = { ...previewConfig, model_id: "" };
+          previewConfig = withModel(previewConfig, "");
         }
       }
       return {

@@ -229,12 +229,24 @@ pub const DEFAULT_CUSTOM_WORDS: &[&str] = &[
 /// he meant "Qwen". Editable/removable from Ajustes like any learned pair.
 pub const DEFAULT_LEARNED_REPLACEMENTS: &[(&str, &str)] = &[("qam", "Qwen")];
 
+/// Which engine dictates. Kept apart from `model_id`, which always names a Whisper model:
+/// published versions that don't know TinyASR ignore this field and keep dictating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechEngine {
+    #[default]
+    Whisper,
+    Tinyasr,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub hotkey: HotkeyChoice,
     pub trigger_mode: TriggerMode,
     pub language: LanguageChoice,
+    pub speech_engine: SpeechEngine,
+    /// Selected Whisper model, also while TinyASR is the active engine.
     pub model_id: String,
     pub custom_model_path: Option<String>,
     pub cleanup_enabled: bool,
@@ -255,6 +267,8 @@ pub struct AppConfig {
     pub custom_words: Vec<String>,
     /// Deterministic replacements learned from the user's own edits.
     pub learned_replacements: Vec<LearnedReplacement>,
+    /// Fixes technical terms TinyASR mishears, using a built-in dictionary.
+    pub fix_technical_terms: bool,
     pub auto_paste: bool,
     /// Anchor the original app/window/input when dictation starts so switching to read
     /// another window or tab doesn't lose the dictation.
@@ -270,6 +284,7 @@ impl Default for AppConfig {
             hotkey: HotkeyChoice::RightOption,
             trigger_mode: TriggerMode::Hold,
             language: LanguageChoice::Auto,
+            speech_engine: SpeechEngine::Whisper,
             model_id: "small".to_string(),
             custom_model_path: None,
             cleanup_enabled: true,
@@ -291,6 +306,7 @@ impl Default for AppConfig {
                     to: (*to).to_string(),
                 })
                 .collect(),
+            fix_technical_terms: true,
             auto_paste: true,
             anchor_target_on_start: true,
             hud_idle_mode: HudIdleMode::Hidden,
@@ -305,6 +321,29 @@ impl AppConfig {
         match fs::read_to_string(config_path) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
             Err(_) => Self::default(),
+        }
+    }
+
+    /// Early TinyASR builds stored it in `model_id`, which left older versions without a
+    /// model. Moves that choice to `speech_engine`; returns whether anything changed.
+    pub fn migrate_tinyasr_choice(&mut self, models_dir: &Path) -> bool {
+        if self.model_id != crate::models::TINYASR_MODEL_ID {
+            return false;
+        }
+        self.speech_engine = SpeechEngine::Tinyasr;
+        self.model_id = crate::models::fallback_whisper_id(models_dir)
+            .unwrap_or_else(|| Self::default().model_id);
+        true
+    }
+
+    /// Makes a catalog model the active one.
+    pub fn select_model(&mut self, model_id: &str) {
+        if model_id == crate::models::TINYASR_MODEL_ID {
+            self.speech_engine = SpeechEngine::Tinyasr;
+        } else {
+            self.speech_engine = SpeechEngine::Whisper;
+            self.model_id = model_id.to_string();
+            self.custom_model_path = None;
         }
     }
 
@@ -329,6 +368,9 @@ impl AppConfig {
     }
 
     pub fn resolved_model_path(&self, models_dir: &Path) -> PathBuf {
+        if self.speech_engine == SpeechEngine::Tinyasr {
+            return models_dir.join(crate::models::TINYASR_ASR_FILE);
+        }
         if let Some(custom) = &self.custom_model_path {
             let trimmed = custom.trim();
             if !trimmed.is_empty() {
@@ -457,6 +499,44 @@ mod tests {
         assert!(parsed.learned_replacements.iter().any(|p| {
             p.from.eq_ignore_ascii_case("qam") && p.to == "Qwen"
         }));
+    }
+
+    #[test]
+    fn tinyasr_choice_never_lands_in_model_id() {
+        let mut cfg = AppConfig {
+            model_id: "large-v3-turbo-q5_0".to_string(),
+            ..Default::default()
+        };
+        cfg.select_model(crate::models::TINYASR_MODEL_ID);
+        assert_eq!(cfg.speech_engine, SpeechEngine::Tinyasr);
+        assert_eq!(cfg.model_id, "large-v3-turbo-q5_0");
+        let dir = Path::new("/models");
+        assert!(cfg.resolved_model_path(dir).ends_with(crate::models::TINYASR_ASR_FILE));
+        cfg.select_model("small");
+        assert_eq!(cfg.speech_engine, SpeechEngine::Whisper);
+        assert!(cfg.resolved_model_path(dir).ends_with("ggml-small.bin"));
+    }
+
+    #[test]
+    fn early_tinyasr_config_is_migrated_once() {
+        let dir = std::env::temp_dir().join(format!("dicta-migrate-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ggml-large-v3-turbo-q5_0.bin"), vec![0; 1_100_000]).unwrap();
+        let mut cfg: AppConfig =
+            serde_json::from_str(r#"{"model_id":"tinyasr-es-en","language":"es"}"#).unwrap();
+        assert!(cfg.migrate_tinyasr_choice(&dir));
+        assert_eq!(cfg.speech_engine, SpeechEngine::Tinyasr);
+        assert_eq!(cfg.model_id, "large-v3-turbo-q5_0");
+        assert_eq!(cfg.language, LanguageChoice::Es);
+        assert!(!cfg.migrate_tinyasr_choice(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+
+        let mut fresh = AppConfig {
+            model_id: "tinyasr-es-en".to_string(),
+            ..Default::default()
+        };
+        assert!(fresh.migrate_tinyasr_choice(Path::new("/nonexistent")));
+        assert_eq!(fresh.model_id, "small");
     }
 
     #[test]

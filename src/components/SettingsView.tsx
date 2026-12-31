@@ -62,6 +62,9 @@ import {
   type ThemePreference,
   type TriggerMode,
   type UiLanguage,
+  TINYASR_MODEL_ID,
+  activeModelId,
+  withModel,
 } from "../types";
 
 type TabId = "general" | "stt" | "cleanup" | "history" | "about";
@@ -110,8 +113,9 @@ function initialTab(): TabId {
   return "general";
 }
 
-function shortModelMeta(modelId: string, customPath: string | null): string {
-  if (customPath) return "GGML";
+function shortModelMeta(modelId: string | null): string {
+  if (modelId === null) return "GGML";
+  if (modelId === TINYASR_MODEL_ID) return "TinyASR";
   if (modelId.startsWith("large-v3-turbo")) return "turbo";
   return modelId;
 }
@@ -230,9 +234,10 @@ export function SettingsView({
     phase === "recording" || phase === "transcribing" || phase === "cleaning";
   const trafficLights = isTauriRuntime() && IS_MAC;
 
-  const activeModel = models.find((m) => m.spec.id === config.model_id);
+  const currentModelId = activeModelId(config);
+  const activeModel = models.find((m) => m.spec.id === currentModelId);
   const activeModelInstalled =
-    Boolean(config.custom_model_path) || Boolean(activeModel?.installed);
+    currentModelId === null || Boolean(activeModel?.installed);
   const permsReady =
     permissions.microphone === "authorized" && permissions.accessibility;
   const systemReady = activeModelInstalled && permsReady;
@@ -395,7 +400,11 @@ export function SettingsView({
       filters: [{ name: "Whisper GGML", extensions: ["bin", "ggml"] }],
     });
     if (typeof selected === "string" && selected.length > 0) {
-      await onUpdateConfig({ ...config, custom_model_path: selected });
+      await onUpdateConfig({
+        ...config,
+        speech_engine: "whisper",
+        custom_model_path: selected,
+      });
     }
   };
 
@@ -625,7 +634,7 @@ export function SettingsView({
             <span className="mac-nav__label">{t.tabs.stt}</span>
             {activeModelInstalled && (
               <span className="mac-nav__meta">
-                {shortModelMeta(config.model_id, config.custom_model_path)}
+                {shortModelMeta(currentModelId)}
               </span>
             )}
           </button>
@@ -1049,9 +1058,7 @@ export function SettingsView({
                   footer={t.models.sectionFooter}
                 >
                   {models.map((item) => {
-                    const selected =
-                      !config.custom_model_path &&
-                      config.model_id === item.spec.id;
+                    const selected = currentModelId === item.spec.id;
                     const activeDownload =
                       isDownloading &&
                       downloadProgress?.model_id === item.spec.id;
@@ -1146,11 +1153,9 @@ export function SettingsView({
                                     disabled={deletingModelId !== null}
                                     onClick={() => {
                                       setConfirmDeleteId(null);
-                                      onUpdateConfig({
-                                        ...config,
-                                        model_id: item.spec.id,
-                                        custom_model_path: null,
-                                      });
+                                      onUpdateConfig(
+                                        withModel(config, item.spec.id),
+                                      );
                                     }}
                                   >
                                     {t.common.use}

@@ -1,6 +1,7 @@
-use crate::config::{LanguageChoice, ResolvedUiLanguage};
+use crate::config::ResolvedUiLanguage;
 use crate::models::{TINYASR_LID_FILE, TINYASR_VAD_FILE};
 use crate::pipeline::stt::{sanitize_transcript, SttResult};
+use crate::pipeline::stt_engine::SttRequest;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
@@ -14,8 +15,27 @@ struct LoadedModel {
 
 /// CPU-only engine for finished recordings. Like `WhisperEngine`, it keeps the model in
 /// memory between dictations and serializes work behind one lock.
+/// Recognition settings. The app always uses the defaults; the benchmark varies them.
+#[derive(Clone, Copy)]
+pub struct TinyOptions {
+    pub beam: usize,
+    pub context_score: f32,
+    pub bilingual: bool,
+}
+
+impl Default for TinyOptions {
+    fn default() -> Self {
+        Self {
+            beam: DEFAULT_BEAM,
+            context_score: DEFAULT_CONTEXT_SCORE,
+            bilingual: true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct TinyAsrEngine {
+    pub options: TinyOptions,
     loaded: Mutex<Option<LoadedModel>>,
 }
 
@@ -50,10 +70,9 @@ impl TinyAsrEngine {
         &self,
         model_path: &Path,
         samples_16k: &[f32],
-        language: LanguageChoice,
-        ui_lang: ResolvedUiLanguage,
-        glossary: &[String],
+        request: SttRequest<'_>,
     ) -> Result<SttResult, String> {
+        let ui_lang = request.ui_lang;
         // Same floor as Whisper: ignore accidental micro-taps (< 180 ms).
         if samples_16k.len() < 2_880 {
             return Ok(SttResult {
@@ -82,7 +101,7 @@ impl TinyAsrEngine {
             scope
                 .spawn(|| {
                     raise_thread_priority();
-                    recognize(model, samples_16k, language, ui_lang, glossary)
+                    recognize(model, self.options, samples_16k, request)
                 })
                 .join()
         });
@@ -132,28 +151,27 @@ fn load(model_path: &Path) -> Result<LoadedModel, String> {
 
 fn recognize(
     model: &LoadedModel,
+    options: TinyOptions,
     samples: &[f32],
-    language: LanguageChoice,
-    ui_lang: ResolvedUiLanguage,
-    glossary: &[String],
+    request: SttRequest<'_>,
 ) -> Result<String, String> {
     // The recognizer works in exactly one language and returns garbage or nothing in the
     // wrong one, so Auto listens first (~20 ms). No speech found: fall back to the UI language.
-    let lang = match language.whisper_code() {
+    let lang = match request.language.whisper_code() {
         Some(code) => code.to_string(),
         None => match model.lid.detect(samples, &["es", "en"]) {
             Some((code, _)) => code,
-            None => match ui_lang {
+            None => match request.ui_lang {
                 ResolvedUiLanguage::En => "en".to_string(),
                 ResolvedUiLanguage::Es => "es".to_string(),
             },
         },
     };
 
-    let mut run = Transcription::new(&model.asr, &lang, DEFAULT_BEAM)?;
+    let mut run = Transcription::new(&model.asr, &lang, options.beam)?;
     // The library's default strength on purpose: stronger values insert unspoken terms.
-    let terms = glossary.join(", ");
-    run.set_context(&[(&terms, 1.0)], DEFAULT_CONTEXT_SCORE);
+    let terms = request.glossary.join(", ");
+    run.set_context(&[(&terms, 1.0)], options.context_score);
     run.push(samples);
     run.finish();
 

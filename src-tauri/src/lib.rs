@@ -28,7 +28,7 @@ use crate::pipeline::inject::{
 use crate::pipeline::learning::learn_replacements;
 use crate::pipeline::local_llm;
 use crate::pipeline::stt::sanitize_transcript;
-use crate::pipeline::stt_engine::SttEngine;
+use crate::pipeline::stt_engine::{SttEngine, SttRequest};
 use crate::pipeline::{DictationRecord, PipelineMetrics, PipelinePhase, PipelineStateEvent};
 
 use chrono::Utc;
@@ -397,7 +397,7 @@ fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String
     }
 
     let model_path = cfg.resolved_model_path(&state.models_dir);
-    if !model_path.exists() {
+    if !models::is_ready(&state.models_dir, &model_path) {
         let msg = match ui_lang {
             ResolvedUiLanguage::En => "Download a speech model in Settings first".to_string(),
             ResolvedUiLanguage::Es => {
@@ -612,6 +612,7 @@ fn finish_recording_and_process(app: AppHandle) {
         // 1. STT (CPU/Metal blocking work with hard timeout)
         let stt_language = cfg.language;
         let glossary = cfg.custom_words.clone();
+        let technical_terms = cfg.fix_technical_terms;
         let samples = prepared_samples;
         let stt_join = tokio::time::timeout(
             STT_TIMEOUT,
@@ -619,10 +620,13 @@ fn finish_recording_and_process(app: AppHandle) {
                 stt_engine.transcribe(
                     &model_path,
                     &samples,
-                    stt_language,
-                    ui_lang,
-                    &initial_prompt,
-                    &glossary,
+                    SttRequest {
+                        language: stt_language,
+                        ui_lang,
+                        initial_prompt: &initial_prompt,
+                        glossary: &glossary,
+                        technical_terms,
+                    },
                 )
             }),
         )
@@ -1375,8 +1379,7 @@ async fn download_whisper_model(
 
     // Automatically select the downloaded model if none is active yet or user downloaded it
     let mut cfg = state.snapshot_config();
-    cfg.model_id = model_id;
-    cfg.custom_model_path = None;
+    cfg.select_model(&model_id);
     let _ = cfg.save(&state.config_path);
     if let Ok(mut guard) = state.config.write() {
         *guard = cfg;
@@ -1770,7 +1773,10 @@ pub fn run() {
             let models_dir = app_data_dir.join("models");
             let _ = std::fs::create_dir_all(&models_dir);
 
-            let loaded_config = AppConfig::load(&config_path);
+            let mut loaded_config = AppConfig::load(&config_path);
+            if loaded_config.migrate_tinyasr_choice(&models_dir) {
+                let _ = loaded_config.save(&config_path);
+            }
             let stt_engine = Arc::new(SttEngine::default());
 
             // Sequential Metal warmup in ONE background task: warms Whisper first (so

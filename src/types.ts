@@ -65,10 +65,29 @@ export interface LearningResult {
   learned: LearnedReplacement[];
 }
 
+export type SpeechEngine = "whisper" | "tinyasr";
+
+export const TINYASR_MODEL_ID = "tinyasr-es-en";
+
+/** Catalog id of the model that dictates, or null when it is a custom Whisper file. */
+export function activeModelId(config: AppConfig): string | null {
+  if (config.speech_engine === "tinyasr") return TINYASR_MODEL_ID;
+  return config.custom_model_path ? null : config.model_id;
+}
+
+/** Config after picking a catalog model. */
+export function withModel(config: AppConfig, modelId: string): AppConfig {
+  return modelId === TINYASR_MODEL_ID
+    ? { ...config, speech_engine: "tinyasr" }
+    : { ...config, speech_engine: "whisper", model_id: modelId, custom_model_path: null };
+}
+
 export interface AppConfig {
   hotkey: HotkeyChoice;
   trigger_mode: TriggerMode;
   language: LanguageChoice;
+  /** TinyASR is chosen here; `model_id` always names a Whisper model. */
+  speech_engine: SpeechEngine;
   model_id: string;
   custom_model_path: string | null;
   cleanup_enabled: boolean;
@@ -81,6 +100,7 @@ export interface AppConfig {
   external_llm_api_key: string;
   custom_words: string[];
   learned_replacements: LearnedReplacement[];
+  fix_technical_terms: boolean;
   auto_paste: boolean;
   anchor_target_on_start: boolean;
   hud_idle_mode: HudIdleMode;

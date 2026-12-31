@@ -76,6 +76,8 @@ TinyASR recognizes one language per dictation. With the dictation language on Au
 
 ### Third-party notices
 
+The app bundle carries these notices and the tinyasr license in `Contents/Resources/licenses`.
+
 - **[tinyasr](https://github.com/dkaraush/tinyasr)** (library, and the [recognition and language detection models](https://huggingface.co/TelegramMessenger/TinyASR)): Apache License 2.0. The source is vendored in [`src-tauri/vendor/tinyasr`](./src-tauri/vendor/tinyasr) with its [license](./src-tauri/vendor/tinyasr/LICENSE).
 - The TinyASR models were trained primarily on **[YODAS v3](https://huggingface.co/datasets/espnet/yodas3)** (ESPnet), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). See the dataset card for per-source attribution.
 - **[Silero VAD](https://github.com/snakers4/silero-vad)** (voice detection model used by TinyASR): MIT License, Copyright (c) 2020-present Silero Team.

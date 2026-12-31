@@ -1,4 +1,4 @@
-use crate::config::{AppConfig, ResolvedUiLanguage};
+use crate::config::{AppConfig, ResolvedUiLanguage, SpeechEngine};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -255,6 +255,29 @@ pub fn list_models_status(models_dir: &Path) -> Vec<ModelStatus> {
     list_status_for(catalog(), models_dir)
 }
 
+/// Whether dictation can start with this model file. For a catalog model it is the same
+/// check as "installed" in Settings, so a missing companion file is noticed before recording.
+pub fn is_ready(models_dir: &Path, model_path: &Path) -> bool {
+    list_models_status(models_dir)
+        .into_iter()
+        .find(|m| !m.spec.files.is_empty() && Path::new(&m.local_path) == model_path)
+        .map_or_else(|| model_path.exists(), |m| m.installed)
+}
+
+/// The Whisper model to use when the selected one is gone: recommended first.
+pub fn fallback_whisper_id(models_dir: &Path) -> Option<String> {
+    let installed: Vec<ModelSpec> = list_models_status(models_dir)
+        .into_iter()
+        .filter(|m| m.installed && m.spec.id != TINYASR_MODEL_ID)
+        .map(|m| m.spec)
+        .collect();
+    installed
+        .iter()
+        .find(|s| s.recommended)
+        .or(installed.first())
+        .map(|s| s.id.clone())
+}
+
 pub const DOWNLOAD_CANCELLED_ERR: &str = "DOWNLOAD_CANCELLED";
 
 pub async fn download_model(
@@ -421,17 +444,44 @@ fn part_path_of(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// A file that refuses to grow past the size the finished model must have.
+struct CappedFile {
+    file: fs::File,
+    left: u64,
+}
+
+impl Write for CappedFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() as u64 > self.left {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "larger than expected",
+            ));
+        }
+        let written = self.file.write(buf)?;
+        self.left -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
 /// Decompresses a gzip stream to disk while hashing the compressed bytes.
 struct VerifiedGunzip {
-    decoder: flate2::write::GzDecoder<fs::File>,
+    decoder: flate2::write::GzDecoder<CappedFile>,
     hasher: sha2::Sha256,
 }
 
 impl VerifiedGunzip {
-    fn create(path: &Path) -> std::io::Result<Self> {
+    fn create(path: &Path, max_bytes: u64) -> std::io::Result<Self> {
         use sha2::Digest;
         Ok(Self {
-            decoder: flate2::write::GzDecoder::new(fs::File::create(path)?),
+            decoder: flate2::write::GzDecoder::new(CappedFile {
+                file: fs::File::create(path)?,
+                left: max_bytes,
+            }),
             hasher: sha2::Sha256::new(),
         })
     }
@@ -455,7 +505,7 @@ impl VerifiedGunzip {
         if digest != file.gz_sha256 {
             return Err(bad());
         }
-        let out = self.decoder.finish()?;
+        let out = self.decoder.finish()?.file;
         if out.metadata()?.len() != file.installed_bytes {
             return Err(bad());
         }
@@ -583,7 +633,7 @@ async fn fetch_model_parts(
             .and_then(|r| r.error_for_status())
             .map_err(|e| network(&e))?;
         let part = part_path_of(&models_dir.join(file.filename));
-        let mut out = VerifiedGunzip::create(&part).map_err(disk)?;
+        let mut out = VerifiedGunzip::create(&part, file.installed_bytes).map_err(disk)?;
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             if cancel_flag.load(Ordering::Relaxed) {
@@ -717,7 +767,13 @@ where
                 .as_deref()
                 .map(str::trim)
                 .is_some_and(|p| !p.is_empty());
-            !using_custom && config.model_id == spec.id
+            if spec.id == TINYASR_MODEL_ID {
+                config.speech_engine == SpeechEngine::Tinyasr
+            } else {
+                config.speech_engine == SpeechEngine::Whisper
+                    && !using_custom
+                    && config.model_id == spec.id
+            }
         }
         ModelKind::Cleanup => config.cleanup_model_id == spec.id,
     };
@@ -747,23 +803,48 @@ where
     };
     let mut switched_to_model_id = None;
 
-    if was_active {
-        let fallback = models
-            .iter()
-            .find(|m| m.installed && m.spec.recommended)
-            .or_else(|| models.iter().find(|m| m.installed));
-
-        let active_id = match kind {
-            ModelKind::Transcription => &mut config.model_id,
-            ModelKind::Cleanup => &mut config.cleanup_model_id,
-        };
-        if let Some(next) = fallback {
-            *active_id = next.spec.id.clone();
-            switched_to_model_id = Some(next.spec.id.clone());
-        } else {
-            active_id.clear();
+    match kind {
+        ModelKind::Transcription => {
+            let tinyasr_ready = models
+                .iter()
+                .any(|m| m.installed && m.spec.id == TINYASR_MODEL_ID);
+            let whisper_gone = config.model_id == spec.id;
+            if was_active && spec.id == TINYASR_MODEL_ID {
+                config.speech_engine = SpeechEngine::Whisper;
+                let selected_ready = models
+                    .iter()
+                    .any(|m| m.installed && m.spec.id == config.model_id);
+                if !selected_ready {
+                    config.model_id = fallback_whisper_id(models_dir).unwrap_or_default();
+                }
+                switched_to_model_id =
+                    Some(config.model_id.clone()).filter(|id| !id.is_empty());
+            } else if whisper_gone {
+                config.model_id = fallback_whisper_id(models_dir).unwrap_or_default();
+                if was_active {
+                    if config.model_id.is_empty() && tinyasr_ready {
+                        config.speech_engine = SpeechEngine::Tinyasr;
+                        switched_to_model_id = Some(TINYASR_MODEL_ID.to_string());
+                    } else {
+                        switched_to_model_id =
+                            Some(config.model_id.clone()).filter(|id| !id.is_empty());
+                    }
+                }
+            }
+            if was_active || whisper_gone {
+                config.save(config_path)?;
+            }
         }
-        config.save(config_path)?;
+        ModelKind::Cleanup if was_active => {
+            let fallback = models
+                .iter()
+                .find(|m| m.installed && m.spec.recommended)
+                .or_else(|| models.iter().find(|m| m.installed));
+            config.cleanup_model_id = fallback.map(|m| m.spec.id.clone()).unwrap_or_default();
+            switched_to_model_id = fallback.map(|m| m.spec.id.clone());
+            config.save(config_path)?;
+        }
+        ModelKind::Cleanup => {}
     }
 
     Ok(DeleteModelResult {
@@ -1179,7 +1260,8 @@ mod tests {
         let paths = write_tinyasr_files(&root);
         let small = write_dummy_model(&root, "small", 1_500_000);
         let mut cfg = AppConfig {
-            model_id: TINYASR_MODEL_ID.to_string(),
+            speech_engine: SpeechEngine::Tinyasr,
+            model_id: "large-v3-turbo-q5_0".to_string(), // selected before, no longer there
             ..Default::default()
         };
         assert_eq!(cfg.resolved_model_path(&root), paths[0]);
@@ -1203,7 +1285,49 @@ mod tests {
         assert!(small.exists());
         let expected: u64 = tinyasr_files().iter().map(|f| f.installed_bytes).sum();
         assert_eq!(res.freed_bytes, expected);
+        assert_eq!(cfg.speech_engine, SpeechEngine::Whisper);
         assert_eq!(cfg.model_id, "small");
+        assert_eq!(res.switched_to_model_id.as_deref(), Some("small"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleting_whisper_while_tinyasr_dictates_keeps_tinyasr() {
+        let root = make_temp_dir("tiny-keep");
+        let paths = write_tinyasr_files(&root);
+        write_dummy_model(&root, "small", 1_500_000);
+        let mut cfg = AppConfig {
+            speech_engine: SpeechEngine::Tinyasr,
+            ..Default::default()
+        };
+        let delete = |cfg: &mut AppConfig| {
+            delete_model_and_reconcile(
+                &root,
+                &root.join("config.json"),
+                cfg,
+                "small",
+                None,
+                false,
+                ResolvedUiLanguage::Es,
+                |_, _| {},
+            )
+            .expect("delete small")
+        };
+        let res = delete(&mut cfg);
+        assert_eq!(cfg.speech_engine, SpeechEngine::Tinyasr);
+        assert_eq!(cfg.model_id, "");
+        assert_eq!(res.switched_to_model_id, None);
+
+        // Deleting the last Whisper model while it is active hands over to TinyASR.
+        write_dummy_model(&root, "small", 1_500_000);
+        cfg.select_model("small");
+        let res = delete(&mut cfg);
+        assert_eq!(cfg.speech_engine, SpeechEngine::Tinyasr);
+        assert_eq!(res.switched_to_model_id.as_deref(), Some(TINYASR_MODEL_ID));
+
+        assert!(is_ready(&root, &paths[0]));
+        fs::remove_file(&paths[2]).unwrap();
+        assert!(!is_ready(&root, &paths[0]), "a missing companion must block recording");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1226,7 +1350,7 @@ mod tests {
         };
         let part = part_path_of(&root.join(file.filename));
 
-        let mut ok = VerifiedGunzip::create(&part).unwrap();
+        let mut ok = VerifiedGunzip::create(&part, file.installed_bytes).unwrap();
         for chunk in gz.chunks(7) {
             ok.write(chunk).unwrap();
         }
@@ -1236,9 +1360,14 @@ mod tests {
         assert!(!part.exists());
 
         // Cut short: must not verify.
-        let mut cut = VerifiedGunzip::create(&part).unwrap();
+        let mut cut = VerifiedGunzip::create(&part, file.installed_bytes).unwrap();
         cut.write(&gz[..gz.len() - 9]).unwrap();
         assert!(cut.finish(&file).is_err());
+
+        // Expands past the expected size: stops there instead of filling the disk.
+        let mut bomb = VerifiedGunzip::create(&part, 100).unwrap();
+        assert!(bomb.write(&gz).and_then(|()| bomb.finish(&file)).is_err());
+        assert!(fs::metadata(&part).unwrap().len() <= 100);
         let _ = fs::remove_dir_all(&root);
     }
 

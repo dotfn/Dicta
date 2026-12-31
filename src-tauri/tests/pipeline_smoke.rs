@@ -1,7 +1,7 @@
 use dicta_lib::config::{CleanupIntensity, LanguageChoice, ResolvedUiLanguage};
 use dicta_lib::pipeline::capture::prepare_speech_for_stt;
 use dicta_lib::pipeline::cleanup::{clean_transcript, CleanupSource};
-use dicta_lib::pipeline::stt_engine::SttEngine;
+use dicta_lib::pipeline::stt_engine::{SttEngine, SttRequest};
 use std::path::PathBuf;
 
 /// End-to-end speech engine + local GGUF cleanup smoke test. The model file picks the
@@ -29,16 +29,20 @@ async fn smoke_speech_engine_and_cleanup() {
     let engine = SttEngine::default();
     let prompt = "dicta, dotfn, Tauri, Metal, Whisper";
     let glossary: Vec<String> = prompt.split(", ").map(str::to_string).collect();
+    let request = SttRequest {
+        language: LanguageChoice::Auto,
+        ui_lang: ResolvedUiLanguage::Es,
+        initial_prompt: prompt,
+        glossary: &glossary,
+        technical_terms: true,
+    };
 
     // Cold run (includes Metal model load + Flash Attention + reusable WhisperState init)
     let cold = engine
         .transcribe(
             &model_path,
             &samples,
-            LanguageChoice::Auto,
-            ResolvedUiLanguage::Es,
-            prompt,
-            &glossary,
+            request,
         )
         .expect("cold transcribe");
     println!(
@@ -52,10 +56,7 @@ async fn smoke_speech_engine_and_cleanup() {
         .transcribe(
             &model_path,
             &samples,
-            LanguageChoice::Auto,
-            ResolvedUiLanguage::Es,
-            prompt,
-            &glossary,
+            request,
         )
         .expect("warm transcribe");
     println!(

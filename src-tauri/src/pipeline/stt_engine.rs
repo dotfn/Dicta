@@ -3,12 +3,24 @@ use crate::pipeline::stt::{SttResult, WhisperEngine};
 use crate::pipeline::stt_tiny::TinyAsrEngine;
 use std::path::Path;
 
+/// Everything a dictation needs besides the audio.
+#[derive(Clone, Copy)]
+pub struct SttRequest<'a> {
+    pub language: LanguageChoice,
+    pub ui_lang: ResolvedUiLanguage,
+    /// Whisper's phrasing of the glossary; TinyASR takes the bare terms.
+    pub initial_prompt: &'a str,
+    pub glossary: &'a [String],
+    /// Built-in technical dictionary (TinyASR only).
+    pub technical_terms: bool,
+}
+
 /// The two speech engines behind one door. The model file decides which one runs, and only
 /// that one stays in memory.
 #[derive(Default)]
 pub struct SttEngine {
     whisper: WhisperEngine,
-    tiny: TinyAsrEngine,
+    pub tiny: TinyAsrEngine,
 }
 
 fn is_tinyasr(model_path: &Path) -> bool {
@@ -39,24 +51,25 @@ impl SttEngine {
         }
     }
 
-    /// `initial_prompt` is Whisper's phrasing of the glossary; TinyASR takes the bare terms.
     pub fn transcribe(
         &self,
         model_path: &Path,
         samples_16k: &[f32],
-        language: LanguageChoice,
-        ui_lang: ResolvedUiLanguage,
-        initial_prompt: &str,
-        glossary: &[String],
+        request: SttRequest<'_>,
     ) -> Result<SttResult, String> {
         if is_tinyasr(model_path) {
             self.whisper.invalidate_cache();
             self.tiny
-                .transcribe(model_path, samples_16k, language, ui_lang, glossary)
+                .transcribe(model_path, samples_16k, request)
         } else {
             self.tiny.invalidate_cache();
-            self.whisper
-                .transcribe(model_path, samples_16k, language, ui_lang, initial_prompt)
+            self.whisper.transcribe(
+                model_path,
+                samples_16k,
+                request.language,
+                request.ui_lang,
+                request.initial_prompt,
+            )
         }
     }
 }
@@ -82,10 +95,13 @@ mod tests {
             .transcribe(
                 Path::new("/nonexistent/tinyasr-en-es-it-pt.tzf"),
                 &[0.0; 16_000],
-                LanguageChoice::Es,
-                ResolvedUiLanguage::Es,
-                "",
-                &[],
+                SttRequest {
+                    language: LanguageChoice::Es,
+                    ui_lang: ResolvedUiLanguage::Es,
+                    initial_prompt: "",
+                    glossary: &[],
+                    technical_terms: true,
+                },
             )
             .err()
             .expect("must fail");

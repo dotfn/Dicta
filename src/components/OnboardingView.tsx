@@ -104,6 +104,7 @@ export function OnboardingView({
     if (typeof selected === "string" && selected.length > 0) {
       await onUpdateConfig({
         ...config,
+        speech_engine: "whisper",
         custom_model_path: selected,
       });
     }

@@ -67,6 +67,10 @@
       "icons/icon.icns",
       "icons/icon.png"
     ],
+    "resources": {
+      "THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
+      "vendor/tinyasr/LICENSE": "licenses/tinyasr-LICENSE.txt"
+    },
     "macOS": {
       "minimumSystemVersion": "14.0",
       "entitlements": "Entitlements.plist",
