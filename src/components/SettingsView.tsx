@@ -1787,6 +1787,25 @@ export function SettingsView({
                   </div>
                 </Section>
 
+                {config.speech_engine === "tinyasr" && (
+                  <Section>
+                    <Row
+                      label={t.cleanup.technicalTermsLabel}
+                      hint={t.cleanup.technicalTermsHint}
+                      htmlFor="technical-terms-toggle"
+                    >
+                      <Switch
+                        id="technical-terms-toggle"
+                        label={t.cleanup.technicalTermsLabel}
+                        checked={config.fix_technical_terms}
+                        onChange={(fix_technical_terms) =>
+                          onUpdateConfig({ ...config, fix_technical_terms })
+                        }
+                      />
+                    </Row>
+                  </Section>
+                )}
+
                 <Section
                   title={t.cleanup.learnedTitle}
                   footer={t.cleanup.learnedHint}

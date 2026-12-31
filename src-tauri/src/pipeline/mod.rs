@@ -7,6 +7,7 @@ pub mod local_llm;
 pub mod stt;
 pub mod stt_engine;
 pub mod stt_tiny;
+pub mod tech_terms;
 
 use crate::config::{HudIdleMode, ResolvedUiLanguage};
 use serde::{Deserialize, Serialize};

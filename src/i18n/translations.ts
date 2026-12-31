@@ -163,6 +163,8 @@ export interface TranslationDict {
     glossaryAdd: string;
     glossaryEmpty: string;
     glossaryRemoveAria: (word: string) => string;
+    technicalTermsLabel: string;
+    technicalTermsHint: string;
     learnedTitle: string;
     learnedHint: string;
     learnedEmpty: string;
@@ -446,6 +448,8 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       glossaryAdd: "Add",
       glossaryEmpty: "No custom words yet.",
       glossaryRemoveAria: (word) => `Remove ${word}`,
+      technicalTermsLabel: "Fix technical terms",
+      technicalTermsHint: "Writes Qwen, merge, or GitHub when TinyASR hears something similar.",
       learnedTitle: "Learned corrections",
       learnedHint: "Applied deterministically before cleanup with zero latency.",
       learnedEmpty: "Edit any dictation in History to teach single-word fixes.",
@@ -745,6 +749,8 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       glossaryAdd: "Agregar",
       glossaryEmpty: "Todavía no hay palabras personalizadas.",
       glossaryRemoveAria: (word) => `Quitar ${word}`,
+      technicalTermsLabel: "Corregir términos técnicos",
+      technicalTermsHint: "Escribe Qwen, merge o GitHub cuando TinyASR oye algo parecido.",
       learnedTitle: "Correcciones aprendidas",
       learnedHint: "Se aplican antes de la limpieza, sin costo de latencia.",
       learnedEmpty: "Editá cualquier dictado en Historial para enseñar correcciones de una palabra.",

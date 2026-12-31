@@ -2,6 +2,7 @@ use crate::config::ResolvedUiLanguage;
 use crate::models::{TINYASR_LID_FILE, TINYASR_VAD_FILE};
 use crate::pipeline::stt::{sanitize_transcript, SttResult};
 use crate::pipeline::stt_engine::SttRequest;
+use crate::pipeline::tech_terms;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
@@ -223,7 +224,12 @@ fn recognize(
             }
         }
     }
-    Ok(join_words(&words))
+    let text = join_words(&words);
+    Ok(if request.technical_terms {
+        tech_terms::fix(&text, request.glossary)
+    } else {
+        text
+    })
 }
 
 /// Speech without words for this long means a sentence was probably lost.
