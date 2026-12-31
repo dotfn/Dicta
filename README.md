@@ -72,7 +72,9 @@ Model weights are **not** bundled in this repository or `.dmg` — you download 
 
 You can also pick any local `.bin` Whisper model or `.gguf` cleanup model from disk.
 
-TinyASR recognizes one language per dictation. With the dictation language on Auto, a small detector picks Spanish or English before transcribing.
+TinyASR recognizes one language at a time. With the dictation language on Auto, a small detector picks Spanish or English before transcribing. Speech that comes out empty, or doesn't clearly sound like the main language, is tried again in the other one, so a sentence in English inside a Spanish dictation is usually kept. Switching languages in the middle of a sentence is less reliable.
+
+It also fixes common technical terms it writes by ear (Qwen heard as "Queen", merge as "merch"), only when the words around them are technical. Turn it off in Settings → Cleanup → Fix technical terms.
 
 ### Third-party notices
 
