@@ -5,6 +5,8 @@ pub mod inject;
 pub mod learning;
 pub mod local_llm;
 pub mod stt;
+pub mod stt_engine;
+pub mod stt_tiny;
 
 use crate::config::{HudIdleMode, ResolvedUiLanguage};
 use serde::{Deserialize, Serialize};

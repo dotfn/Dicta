@@ -27,7 +27,8 @@ use crate::pipeline::inject::{
 };
 use crate::pipeline::learning::learn_replacements;
 use crate::pipeline::local_llm;
-use crate::pipeline::stt::{sanitize_transcript, WhisperEngine};
+use crate::pipeline::stt::sanitize_transcript;
+use crate::pipeline::stt_engine::SttEngine;
 use crate::pipeline::{DictationRecord, PipelineMetrics, PipelinePhase, PipelineStateEvent};
 
 use chrono::Utc;
@@ -200,7 +201,7 @@ pub struct AppState {
     pub config_path: PathBuf,
     pub models_dir: PathBuf,
     pub capturer: Arc<AudioCapturer>,
-    pub whisper: Arc<WhisperEngine>,
+    pub stt: Arc<SttEngine>,
     pub tracker: Arc<PipelineStateTracker>,
     pub hud_vis_gen: Arc<AtomicU64>,
     pub history: Arc<Mutex<VecDeque<DictationRecord>>>,
@@ -398,9 +399,9 @@ fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String
     let model_path = cfg.resolved_model_path(&state.models_dir);
     if !model_path.exists() {
         let msg = match ui_lang {
-            ResolvedUiLanguage::En => "Download a Whisper model in Settings first".to_string(),
+            ResolvedUiLanguage::En => "Download a speech model in Settings first".to_string(),
             ResolvedUiLanguage::Es => {
-                "Descarga un modelo Whisper en Ajustes antes de dictar".to_string()
+                "Descarga un modelo de voz en Ajustes antes de dictar".to_string()
             }
         };
         let gen = state.set_phase(
@@ -519,7 +520,7 @@ fn finish_recording_and_process(app: AppHandle) {
     let cfg = state.snapshot_config();
     let model_path = cfg.resolved_model_path(&state.models_dir);
     let glossary_prompt = cfg.whisper_initial_prompt();
-    let whisper = Arc::clone(&state.whisper);
+    let stt_engine = Arc::clone(&state.stt);
     let duration_ms = raw_captured.duration_ms;
 
     state.set_phase(
@@ -610,16 +611,18 @@ fn finish_recording_and_process(app: AppHandle) {
 
         // 1. STT (CPU/Metal blocking work with hard timeout)
         let stt_language = cfg.language;
+        let glossary = cfg.custom_words.clone();
         let samples = prepared_samples;
         let stt_join = tokio::time::timeout(
             STT_TIMEOUT,
             tauri::async_runtime::spawn_blocking(move || {
-                whisper.transcribe(
+                stt_engine.transcribe(
                     &model_path,
                     &samples,
                     stt_language,
                     ui_lang,
                     &initial_prompt,
+                    &glossary,
                 )
             }),
         )
@@ -1170,11 +1173,11 @@ fn save_config(
     }
 
     if old_model_path != new_model_path {
-        state.whisper.invalidate_cache();
+        state.stt.invalidate_cache();
         if new_model_path.is_file() {
-            let whisper_warm = Arc::clone(&state.whisper);
+            let stt_warm = Arc::clone(&state.stt);
             let stt_path = new_model_path.clone();
-            tauri::async_runtime::spawn_blocking(move || whisper_warm.preload(&stt_path));
+            tauri::async_runtime::spawn_blocking(move || stt_warm.preload(&stt_path));
         }
     }
 
@@ -1378,7 +1381,7 @@ async fn download_whisper_model(
     if let Ok(mut guard) = state.config.write() {
         *guard = cfg;
     }
-    state.whisper.invalidate_cache();
+    state.stt.invalidate_cache();
 
     Ok(path.to_string_lossy().to_string())
 }
@@ -1419,9 +1422,9 @@ fn delete_model(
         ui_lang,
         |target_path, was_active| {
             if was_active {
-                state.whisper.invalidate_cache();
+                state.stt.invalidate_cache();
             } else {
-                state.whisper.invalidate_if_path(target_path);
+                state.stt.invalidate_if_path(target_path);
             }
         },
     )?;
@@ -1768,18 +1771,18 @@ pub fn run() {
             let _ = std::fs::create_dir_all(&models_dir);
 
             let loaded_config = AppConfig::load(&config_path);
-            let whisper_engine = Arc::new(WhisperEngine::new());
+            let stt_engine = Arc::new(SttEngine::default());
 
             // Sequential Metal warmup in ONE background task: warms Whisper first (so
             // dictation is ready fastest without SSD/shader-compilation contention), then
             // warms the in-app GGUF ONLY when `cleanup_provider == InApp`.
             let warm_cfg = loaded_config.clone();
             let warm_models_dir = models_dir.clone();
-            let whisper_warm = Arc::clone(&whisper_engine);
+            let stt_warm = Arc::clone(&stt_engine);
             tauri::async_runtime::spawn_blocking(move || {
                 let warm_stt_path = warm_cfg.resolved_model_path(&warm_models_dir);
                 if warm_stt_path.is_file() {
-                    whisper_warm.preload(&warm_stt_path);
+                    stt_warm.preload(&warm_stt_path);
                 }
                 if warm_cfg.should_use_in_app_llm() {
                     let warm_path = warm_cfg.resolved_cleanup_model_path(&warm_models_dir);
@@ -1818,7 +1821,7 @@ pub fn run() {
                 config_path,
                 models_dir,
                 capturer: Arc::new(AudioCapturer::new()),
-                whisper: whisper_engine,
+                stt: stt_engine,
                 tracker: Arc::new(PipelineStateTracker::new()),
                 hud_vis_gen: Arc::new(AtomicU64::new(0)),
                 history: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_HISTORY))),

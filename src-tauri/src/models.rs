@@ -18,6 +18,63 @@ pub struct ModelSpec {
     pub summary: String,
     pub license: String,
     pub recommended: bool,
+    /// Every file of a model that needs more than one. Empty for the usual single-file
+    /// models, which are just `filename` + `url`. The first entry is `filename` itself.
+    #[serde(skip)]
+    pub files: Vec<ModelFile>,
+}
+
+/// One gzipped file of a multi-file model, pinned by the SHA-256 of the download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelFile {
+    pub filename: &'static str,
+    pub url: &'static str,
+    pub gz_bytes: u64,
+    pub gz_sha256: &'static str,
+    /// Exact size once decompressed, used to tell a complete install.
+    pub installed_bytes: u64,
+}
+
+pub const TINYASR_MODEL_ID: &str = "tinyasr-es-en";
+pub const TINYASR_ASR_FILE: &str = "tinyasr-en-es-it-pt.tzf";
+pub const TINYASR_VAD_FILE: &str = "tinyasr-silero-vad.onnx";
+pub const TINYASR_LID_FILE: &str = "tinyasr-tinylid.bin";
+
+macro_rules! tinyasr_url {
+    ($file:literal) => {
+        concat!(
+            "https://huggingface.co/TelegramMessenger/TinyASR/resolve/",
+            "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/",
+            $file
+        )
+    };
+}
+
+/// Recognizer (one pack covers Spanish and English), voice detector and language detector.
+fn tinyasr_files() -> Vec<ModelFile> {
+    vec![
+        ModelFile {
+            filename: TINYASR_ASR_FILE,
+            url: tinyasr_url!("en-es-it-pt.tzf.gz"),
+            gz_bytes: 32_201_841,
+            gz_sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+            installed_bytes: 36_923_569,
+        },
+        ModelFile {
+            filename: TINYASR_VAD_FILE,
+            url: tinyasr_url!("silero_vad.onnx.gz"),
+            gz_bytes: 1_936_861,
+            gz_sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+            installed_bytes: 2_204_103,
+        },
+        ModelFile {
+            filename: TINYASR_LID_FILE,
+            url: tinyasr_url!("tinylid.bin.gz"),
+            gz_bytes: 3_877_996,
+            gz_sha256: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+            installed_bytes: 4_443_098,
+        },
+    ]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +115,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             summary: "Ultraligero y muy rápido en Metal. Ideal para probar o equipos con poca RAM.".to_string(),
             license: "MIT".to_string(),
             recommended: false,
+            files: Vec::new(),
         },
         ModelSpec {
             id: "small".to_string(),
@@ -68,6 +126,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             summary: "Mejor equilibrio velocidad/precisión en español e inglés para dictado diario.".to_string(),
             license: "MIT".to_string(),
             recommended: true,
+            files: Vec::new(),
         },
         ModelSpec {
             id: "large-v3-turbo-q5_0".to_string(),
@@ -78,6 +137,18 @@ pub fn catalog() -> Vec<ModelSpec> {
             summary: "Máxima fidelidad en acentos, nombres propios y cambio ES/EN en Apple Silicon.".to_string(),
             license: "MIT".to_string(),
             recommended: false,
+            files: Vec::new(),
+        },
+        ModelSpec {
+            id: TINYASR_MODEL_ID.to_string(),
+            name: "TinyASR (ES/EN)".to_string(),
+            filename: TINYASR_ASR_FILE.to_string(),
+            url: tinyasr_url!("en-es-it-pt.tzf.gz").to_string(),
+            size_mb: 38,
+            summary: "Muy liviano y rápido, sin usar la GPU. Un solo idioma por dictado y menos preciso con términos técnicos.".to_string(),
+            license: "Apache-2.0".to_string(),
+            recommended: false,
+            files: tinyasr_files(),
         },
     ]
 }
@@ -95,6 +166,7 @@ pub fn cleanup_catalog() -> Vec<ModelSpec> {
             summary: "Respuesta casi instantánea. Quita muletillas y corrige puntuación; reformulaciones largas pueden quedar sin reparar.".to_string(),
             license: "Apache-2.0".to_string(),
             recommended: false,
+            files: Vec::new(),
         },
         ModelSpec {
             id: "qwen2.5-1.5b-q4_k_m".to_string(),
@@ -105,6 +177,7 @@ pub fn cleanup_catalog() -> Vec<ModelSpec> {
             summary: "Recomendado. Buena corrección en español e inglés con latencia baja en Apple Silicon.".to_string(),
             license: "Apache-2.0".to_string(),
             recommended: true,
+            files: Vec::new(),
         },
         ModelSpec {
             id: "qwen2.5-3b-q4_k_m".to_string(),
@@ -115,6 +188,7 @@ pub fn cleanup_catalog() -> Vec<ModelSpec> {
             summary: "Máxima calidad reparando false starts. Licencia Qwen Research: uso no comercial, incluir LICENSE y notice.".to_string(),
             license: "Qwen Research (no comercial)".to_string(),
             recommended: false,
+            files: Vec::new(),
         },
     ]
 }
@@ -155,13 +229,23 @@ fn list_status_for(catalog: Vec<ModelSpec>, models_dir: &Path) -> Vec<ModelStatu
         .into_iter()
         .map(|spec| {
             let path = models_dir.join(&spec.filename);
-            let meta = fs::metadata(&path).ok();
-            let installed = meta.as_ref().map(|m| m.len() > 1_000_000).unwrap_or(false);
+            let size = |name: &str| fs::metadata(models_dir.join(name)).ok().map(|m| m.len());
+            let (installed, actual_size_bytes) = if spec.files.is_empty() {
+                let len = size(&spec.filename);
+                (len.is_some_and(|l| l > 1_000_000), len)
+            } else {
+                let complete = spec
+                    .files
+                    .iter()
+                    .all(|f| size(f.filename) == Some(f.installed_bytes));
+                let total: u64 = spec.files.iter().filter_map(|f| size(f.filename)).sum();
+                (complete, (total > 0).then_some(total))
+            };
             ModelStatus {
                 spec,
                 installed,
                 local_path: path.to_string_lossy().to_string(),
-                actual_size_bytes: meta.map(|m| m.len()),
+                actual_size_bytes,
             }
         })
         .collect()
@@ -189,6 +273,10 @@ pub async fn download_model(
         ResolvedUiLanguage::En => format!("Could not create models directory: {e}"),
         ResolvedUiLanguage::Es => format!("No se pudo crear la carpeta de modelos: {e}"),
     })?;
+
+    if !spec.files.is_empty() {
+        return download_model_files(app, models_dir, spec, cancel_flag, lang).await;
+    }
 
     let final_path = models_dir.join(&spec.filename);
     let part_path = models_dir.join(format!("{}.part", spec.filename));
@@ -327,6 +415,190 @@ pub async fn download_model(
     Ok(final_path)
 }
 
+fn part_path_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+/// Decompresses a gzip stream to disk while hashing the compressed bytes.
+struct VerifiedGunzip {
+    decoder: flate2::write::GzDecoder<fs::File>,
+    hasher: sha2::Sha256,
+}
+
+impl VerifiedGunzip {
+    fn create(path: &Path) -> std::io::Result<Self> {
+        use sha2::Digest;
+        Ok(Self {
+            decoder: flate2::write::GzDecoder::new(fs::File::create(path)?),
+            hasher: sha2::Sha256::new(),
+        })
+    }
+
+    fn write(&mut self, chunk: &[u8]) -> std::io::Result<()> {
+        use sha2::Digest;
+        self.hasher.update(chunk);
+        self.decoder.write_all(chunk)
+    }
+
+    /// Fails unless the download is byte for byte the pinned file.
+    fn finish(self, file: &ModelFile) -> std::io::Result<()> {
+        use sha2::Digest;
+        let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "checksum mismatch");
+        let digest: String = self
+            .hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if digest != file.gz_sha256 {
+            return Err(bad());
+        }
+        let out = self.decoder.finish()?;
+        if out.metadata()?.len() != file.installed_bytes {
+            return Err(bad());
+        }
+        out.sync_all()
+    }
+}
+
+/// Moves verified `.part` files into place, main file last: the model only shows up (and
+/// only becomes selectable) once everything it needs is there.
+fn install_parts(models_dir: &Path, files: &[ModelFile]) -> std::io::Result<()> {
+    for file in files.iter().rev() {
+        let path = models_dir.join(file.filename);
+        fs::rename(part_path_of(&path), path)?;
+    }
+    Ok(())
+}
+
+/// Downloads a multi-file model as one item: one progress bar, all files or none.
+async fn download_model_files(
+    app: AppHandle,
+    models_dir: PathBuf,
+    spec: ModelSpec,
+    cancel_flag: Arc<AtomicBool>,
+    lang: ResolvedUiLanguage,
+) -> Result<PathBuf, String> {
+    let total_bytes: u64 = spec.files.iter().map(|f| f.gz_bytes).sum();
+    let emit = |downloaded_bytes: u64, status: &str, message: Option<&str>| {
+        let percent = if status == "cancelled" {
+            0.0
+        } else {
+            (downloaded_bytes as f64 / total_bytes as f64 * 100.0).min(100.0) as f32
+        };
+        let _ = app.emit(
+            "model-download-progress",
+            DownloadProgressEvent {
+                model_id: spec.id.clone(),
+                downloaded_bytes,
+                total_bytes,
+                percent,
+                status: status.to_string(),
+                message: message.map(str::to_string),
+            },
+        );
+    };
+
+    let mut last_pct = u64::MAX;
+    let res = fetch_model_parts(&models_dir, &spec.files, &cancel_flag, lang, |done| {
+        let pct = done * 100 / total_bytes.max(1);
+        if pct != last_pct {
+            last_pct = pct;
+            emit(done, "downloading", None);
+        }
+    })
+    .await
+    .and_then(|()| {
+        install_parts(&models_dir, &spec.files).map_err(|e| match lang {
+            ResolvedUiLanguage::En => format!("Could not move downloaded model: {e}"),
+            ResolvedUiLanguage::Es => format!("No se pudo mover el modelo descargado: {e}"),
+        })
+    });
+
+    if let Err(err) = res {
+        for file in &spec.files {
+            let _ = fs::remove_file(part_path_of(&models_dir.join(file.filename)));
+        }
+        if err == DOWNLOAD_CANCELLED_ERR {
+            emit(
+                0,
+                "cancelled",
+                Some(match lang {
+                    ResolvedUiLanguage::En => "Download cancelled",
+                    ResolvedUiLanguage::Es => "Descarga cancelada",
+                }),
+            );
+        }
+        return Err(err);
+    }
+
+    emit(
+        total_bytes,
+        "completed",
+        Some(match lang {
+            ResolvedUiLanguage::En => "Model ready",
+            ResolvedUiLanguage::Es => "Modelo listo",
+        }),
+    );
+    Ok(models_dir.join(&spec.filename))
+}
+
+/// Downloads, decompresses and verifies every file into its `.part`. `on_progress` gets the
+/// compressed bytes received so far across all files.
+async fn fetch_model_parts(
+    models_dir: &Path,
+    files: &[ModelFile],
+    cancel_flag: &AtomicBool,
+    lang: ResolvedUiLanguage,
+    mut on_progress: impl FnMut(u64),
+) -> Result<(), String> {
+    let network = |e: &dyn std::fmt::Display| match lang {
+        ResolvedUiLanguage::En => format!("Could not download the model: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo descargar el modelo: {e}"),
+    };
+    let disk = |e: std::io::Error| match (e.kind(), lang) {
+        (std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput, ResolvedUiLanguage::En) => {
+            "The downloaded file is damaged. Try again.".to_string()
+        }
+        (std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput, ResolvedUiLanguage::Es) => {
+            "El archivo descargado está dañado. Vuelve a intentarlo.".to_string()
+        }
+        (_, ResolvedUiLanguage::En) => format!("Error writing model to disk: {e}"),
+        (_, ResolvedUiLanguage::Es) => format!("Error escribiendo modelo en disco: {e}"),
+    };
+
+    let client = reqwest::Client::builder()
+        .user_agent("dicta/0.1 (macOS Apple Silicon)")
+        .build()
+        .map_err(|e| network(&e))?;
+
+    let mut downloaded = 0u64;
+    for file in files {
+        let response = client
+            .get(file.url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| network(&e))?;
+        let part = part_path_of(&models_dir.join(file.filename));
+        let mut out = VerifiedGunzip::create(&part).map_err(disk)?;
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            if cancel_flag.load(Ordering::Relaxed) {
+                return Err(DOWNLOAD_CANCELLED_ERR.to_string());
+            }
+            let chunk = chunk.map_err(|e| network(&e))?;
+            out.write(&chunk).map_err(disk)?;
+            downloaded += chunk.len() as u64;
+            on_progress(downloaded);
+        }
+        out.finish(file).map_err(disk)?;
+    }
+    Ok(())
+}
+
 /// Resolves a catalog model ID to its safe file path strictly inside `models_dir`.
 /// Rejects unknown IDs and any path traversal attempts.
 pub fn resolve_catalog_model_path(
@@ -425,7 +697,19 @@ where
         }
     })?;
 
-    let freed_bytes = meta.len();
+    // Companion files of a multi-file model (the main one is `target_path`).
+    let companions: Vec<PathBuf> = spec
+        .files
+        .iter()
+        .map(|f| models_dir.join(f.filename))
+        .filter(|p| *p != target_path)
+        .collect();
+    let freed_bytes = meta.len()
+        + companions
+            .iter()
+            .filter_map(|p| fs::symlink_metadata(p).ok())
+            .map(|m| m.len())
+            .sum::<u64>();
     let was_active = match kind {
         ModelKind::Transcription => {
             let using_custom = config
@@ -445,6 +729,11 @@ where
         ResolvedUiLanguage::En => format!("Could not delete model file: {e}"),
         ResolvedUiLanguage::Es => format!("No se pudo eliminar el archivo del modelo: {e}"),
     })?;
+
+    for path in &companions {
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(part_path_of(path));
+    }
 
     // Also remove any stale `.part` file for this model (safe because it is not downloading).
     let part_path = models_dir.join(format!("{}.part", spec.filename));
@@ -834,6 +1123,148 @@ mod tests {
             .any(|m| m.spec.id == spec.id && !m.installed));
         assert_eq!(AppConfig::load(&config_path).cleanup_model_id, "");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn write_tinyasr_files(models_dir: &Path) -> Vec<PathBuf> {
+        tinyasr_files()
+            .iter()
+            .map(|f| {
+                let path = models_dir.join(f.filename);
+                let file = fs::File::create(&path).unwrap();
+                file.set_len(f.installed_bytes).unwrap(); // sparse, instant
+                path
+            })
+            .collect()
+    }
+
+    fn tinyasr_status(models_dir: &Path) -> ModelStatus {
+        list_models_status(models_dir)
+            .into_iter()
+            .find(|m| m.spec.id == TINYASR_MODEL_ID)
+            .expect("tinyasr in catalog")
+    }
+
+    #[test]
+    fn whisper_small_stays_the_recommended_default() {
+        let recommended: Vec<_> = catalog().into_iter().filter(|m| m.recommended).collect();
+        assert_eq!(recommended.len(), 1);
+        assert_eq!(recommended[0].id, "small");
+        assert_eq!(AppConfig::default().model_id, "small");
+    }
+
+    #[test]
+    fn multi_file_model_needs_every_file_at_its_exact_size() {
+        let root = make_temp_dir("tiny-partial");
+        assert!(!tinyasr_status(&root).installed);
+
+        let paths = write_tinyasr_files(&root);
+        assert!(tinyasr_status(&root).installed);
+
+        for path in &paths {
+            let full = fs::metadata(path).unwrap().len();
+            fs::File::options().write(true).open(path).unwrap().set_len(full - 1).unwrap();
+            assert!(!tinyasr_status(&root).installed, "truncated {path:?}");
+            fs::remove_file(path).unwrap();
+            assert!(!tinyasr_status(&root).installed, "missing {path:?}");
+            fs::File::create(path).unwrap().set_len(full).unwrap();
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleting_multi_file_model_removes_all_files_and_falls_back() {
+        let root = make_temp_dir("tiny-delete");
+        let config_path = root.join("config.json");
+        let paths = write_tinyasr_files(&root);
+        let small = write_dummy_model(&root, "small", 1_500_000);
+        let mut cfg = AppConfig {
+            model_id: TINYASR_MODEL_ID.to_string(),
+            ..Default::default()
+        };
+        assert_eq!(cfg.resolved_model_path(&root), paths[0]);
+
+        let res = delete_model_and_reconcile(
+            &root,
+            &config_path,
+            &mut cfg,
+            TINYASR_MODEL_ID,
+            None,
+            false,
+            ResolvedUiLanguage::Es,
+            |path, active| {
+                assert_eq!(path, paths[0]);
+                assert!(active);
+            },
+        )
+        .expect("delete tinyasr");
+
+        assert!(paths.iter().all(|p| !p.exists()));
+        assert!(small.exists());
+        let expected: u64 = tinyasr_files().iter().map(|f| f.installed_bytes).sum();
+        assert_eq!(res.freed_bytes, expected);
+        assert_eq!(cfg.model_id, "small");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn download_is_decompressed_and_rejected_if_altered() {
+        use flate2::{write::GzEncoder, Compression};
+        use sha2::Digest;
+        let root = make_temp_dir("gunzip");
+        let body = b"model bytes".repeat(1000);
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&body).unwrap();
+        let gz = enc.finish().unwrap();
+        let sha: String = sha2::Sha256::digest(&gz).iter().map(|b| format!("{b:02x}")).collect();
+        let file = ModelFile {
+            filename: "a.bin",
+            url: "",
+            gz_bytes: gz.len() as u64,
+            gz_sha256: Box::leak(sha.into_boxed_str()),
+            installed_bytes: body.len() as u64,
+        };
+        let part = part_path_of(&root.join(file.filename));
+
+        let mut ok = VerifiedGunzip::create(&part).unwrap();
+        for chunk in gz.chunks(7) {
+            ok.write(chunk).unwrap();
+        }
+        ok.finish(&file).expect("intact download");
+        install_parts(&root, std::slice::from_ref(&file)).unwrap();
+        assert_eq!(fs::read(root.join("a.bin")).unwrap(), body);
+        assert!(!part.exists());
+
+        // Cut short: must not verify.
+        let mut cut = VerifiedGunzip::create(&part).unwrap();
+        cut.write(&gz[..gz.len() - 9]).unwrap();
+        assert!(cut.finish(&file).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Real download into a temp folder (network): `cargo test --lib -- --ignored real_tinyasr`
+    #[tokio::test]
+    #[ignore]
+    async fn real_tinyasr_download_installs_completely() {
+        let root = make_temp_dir("tiny-real");
+        let files = tinyasr_files();
+        let cancelled = AtomicBool::new(true);
+        let err = fetch_model_parts(&root, &files, &cancelled, ResolvedUiLanguage::En, |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(err, DOWNLOAD_CANCELLED_ERR);
+        assert!(!tinyasr_status(&root).installed);
+
+        let mut seen = 0;
+        fetch_model_parts(&root, &files, &AtomicBool::new(false), ResolvedUiLanguage::En, |d| {
+            seen = d
+        })
+        .await
+        .expect("download");
+        assert!(!tinyasr_status(&root).installed, "not installed before the final move");
+        install_parts(&root, &files).unwrap();
+        assert!(tinyasr_status(&root).installed);
+        assert_eq!(seen, files.iter().map(|f| f.gz_bytes).sum::<u64>());
         let _ = fs::remove_dir_all(&root);
     }
 }
