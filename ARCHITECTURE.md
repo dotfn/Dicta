@@ -11,7 +11,7 @@ Global Hotkey (CGEventTap + Wake Observer) / UI
   └────────────┬────────────┘
                ▼
   ┌─────────────────────────┐
-  │ pipeline/stt            │  whisper-rs (whisper.cpp + Metal), warm WhisperState + safe audio_ctx tiers
+  │ pipeline/stt            │  whisper-rs (whisper.cpp + Metal), warm WhisperState + full 30 s context
   └────────────┬────────────┘
                ▼
   ┌─────────────────────────┐
@@ -35,7 +35,7 @@ Global Hotkey (CGEventTap + Wake Observer) / UI
 | `macos/mod.rs` | Permission checks (`AXIsProcessTrusted`, `AVCaptureDevice`), System Settings deep links, floating HUD window styling (`NSStatusWindowLevel`, click-through), cursor context (`AXUIElement`), and `NSWorkspaceDidWakeNotification` observer. |
 | `macos/target_anchor.rs` | Captures app/window/tab/element snapshot at recording start; restores original window or browser tab if the user switched away just to read, or enters clipboard-safe return-to-target auto-paste. |
 | `pipeline/capture.rs` | Dedicated `cpal` thread with 120 s safety cap, zero-copy `stop_raw`, in-place 80 Hz Butterworth high-pass, adaptive `nnnoiseless` (RNNoise), `rubato` windowed-sinc resampling, and non-destructive edge prep. |
-| `pipeline/stt.rs` | Warm Metal `WhisperContext` + persistent `WhisperState`, safe `audio_ctx` tiers (`512`/`768`/`1024`/`1500`), deterministic greedy decode, and artifact/script filtering. |
+| `pipeline/stt.rs` | Warm Metal `WhisperContext` + persistent `WhisperState`, full 30 s encoder context (never shorten `audio_ctx`: it causes repeated sentences), deterministic greedy decode, and artifact/script filtering. |
 | `pipeline/stt_engine.rs` | Picks Whisper or TinyASR from the selected model file and keeps only that engine in memory. |
 | `pipeline/stt_tiny.rs` | TinyASR (vendored, CPU): warm model, high-priority thread, glossary as context, and `tinylid` ES/EN detection when the language is Auto. |
 | `pipeline/local_llm.rs` | Dedicated worker thread owning `(LlamaBackend, LlamaModel, LlamaContext)` on Metal with KV-cache prefix reuse, auto-detected chat templates (ChatML, Llama 3, Gemma, Mistral, Phi-3/4), and instant `unload_any()` RAM release. |

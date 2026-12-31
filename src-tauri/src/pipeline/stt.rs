@@ -147,14 +147,6 @@ impl WhisperEngine {
         };
         let mut params = FullParams::new(strategy);
 
-        // Dynamic audio context: Whisper defaults to encoding a full 30 s (1500 frames)
-        // even for a 2-second utterance. Bounding `audio_ctx` to verified safe tiers
-        // (512 / 768 / 1024 / full 1500) cuts Metal encoder work by ~3x on short clips.
-        // Note: values < 512 (e.g. 384) corrupt `large-v3-turbo` positional encoding on
-        // short utterances and trigger multilingual hallucinations, so never go below 512.
-        if let Some(audio_ctx) = choose_audio_ctx(audio.len()) {
-            params.set_audio_ctx(audio_ctx);
-        }
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 8) as i32)
             .unwrap_or(4);
@@ -214,21 +206,6 @@ impl WhisperEngine {
             text,
             elapsed_ms: started.elapsed().as_millis() as u64,
         })
-    }
-}
-
-/// Selects a verified Metal-safe `audio_ctx` tier for `samples_len` (16 kHz audio).
-/// Returns `None` to use Whisper's default full 1500-frame (30 s) encoder context.
-/// Never returns `< 512` because `large-v3-turbo` hallucinates on shorter contexts.
-pub(crate) fn choose_audio_ctx(samples_len: usize) -> Option<i32> {
-    if samples_len <= 16_000 * 7 {
-        Some(512)
-    } else if samples_len <= 16_000 * 12 {
-        Some(768)
-    } else if samples_len <= 16_000 * 17 {
-        Some(1024)
-    } else {
-        None
     }
 }
 
@@ -467,14 +444,5 @@ mod tests {
 
         let fallback = compose_initial_prompt("", "   ", Some("Dictado previo en la misma app."));
         assert_eq!(fallback, "Dictado previo en la misma app.");
-    }
-
-    #[test]
-    fn choose_audio_ctx_stays_on_safe_tiers_never_below_512() {
-        assert_eq!(choose_audio_ctx(16_000), Some(512));
-        assert_eq!(choose_audio_ctx(16_000 * 7), Some(512));
-        assert_eq!(choose_audio_ctx(16_000 * 8), Some(768));
-        assert_eq!(choose_audio_ctx(16_000 * 14), Some(1024));
-        assert_eq!(choose_audio_ctx(16_000 * 20), None);
     }
 }

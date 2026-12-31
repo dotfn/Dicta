@@ -29,7 +29,7 @@ You can also download `Dicta_<version>_aarch64.dmg` directly from [GitHub Releas
 ## Highlights
 
 - **Global push-to-talk or toggle:** Hold `Fn / Globe` (or Right Option, Left Option, Right Command, Right Control) in any macOS app. Press `Esc` anytime to cancel; shortcut chords (`⌥+←`, `⌘+C`, `Fn+Backspace`) are automatically filtered out.
-- **Native Metal Whisper STT:** Persistent Metal `WhisperState` with safe dynamic `audio_ctx` tiers (`512` / `768` / `1024` / `1500`) — ~350 ms warm transcription on Apple M4 for `large-v3-turbo-q5_0`.
+- **Native Metal Whisper STT:** Persistent Metal `WhisperState` that always encodes the full 30 s window. Shortening it was faster but made the model repeat whole sentences. About 1.5 s per dictation on Apple M4 for `large-v3-turbo-q5_0`.
 - **Optional TinyASR engine:** a ~38 MB CPU-only model for Spanish and English, for the fastest transcription and the lowest memory use.
 - **Mutually exclusive cleanup engines (zero duplicate RAM):**
   - **In-app Metal GGUF:** Download Qwen2.5 (`0.5B`, `1.5B` recommended, `3B`) or pick any custom `.gguf` on disk (auto-detects ChatML / Llama 3 / Gemma / Mistral / Phi templates) with KV-cache prefix caching.
@@ -47,7 +47,7 @@ You can also download `Dicta_<version>_aarch64.dmg` directly from [GitHub Releas
 ┌──────────────────────┐   ┌─────────────────────────┐   ┌────────────────────────────────┐   ┌─────────────────────────────┐
 │ 1. Capture (cpal)    │ ▶ │ 2. STT (whisper-rs)     │ ▶ │ 3. Cleanup (1 active engine)   │ ▶ │ 4. Target-Anchor Inject     │
 │ CoreAudio → 16 kHz   │   │ Metal GPU · warm state  │   │ • In-app Metal GGUF (KV cache) │   │ Preserves original app/tab  │
-│ High-pass + adaptive │   │ Safe audio_ctx tiers    │   │ • External OpenAI-compat LAN   │   │ Smart spacing & casing      │
+│ High-pass + adaptive │   │ Full 30 s context       │   │ • External OpenAI-compat LAN   │   │ Smart spacing & casing      │
 │ RNNoise + sinc DSP   │   │ ES / EN / Auto          │   │ • Deterministic rules (< 1 ms) │   │ + Return auto-paste watcher │
 └──────────────────────┘   └─────────────────────────┘   └────────────────────────────────┘   └─────────────────────────────┘
 ```
