@@ -309,7 +309,7 @@ pub fn fix(text: &str, keep: &[String]) -> String {
     while at < words.len() {
         match candidate(dict, &words, &plain_words, at) {
             Some((len, fix))
-                if !plain_words[at..at + len].iter().any(|w| keep.contains(w))
+                if plain_words[at..at + len].iter().all(|w| !keep.contains(w))
                     && !(len == 1 && is_accented_verb(words[at])) =>
             {
                 found[at] = Some((len, fix));
