@@ -134,6 +134,21 @@ let previewModels: ModelStatus[] = [
       "~/Library/Application Support/ai.dotfn.dicta/models/ggml-large-v3-turbo-q5_0.bin",
     actual_size_bytes: null,
   },
+  {
+    spec: {
+      id: "tinyasr-es-en",
+      name: "TinyASR",
+      filename: "tinyasr-en-es-it-pt.tzf",
+      url: "",
+      size_mb: 38,
+      summary: "Tiny and very fast, no GPU.",
+      license: "Apache-2.0",
+      recommended: false,
+    },
+    installed: false,
+    local_path: "~/Library/Application Support/ai.dotfn.dicta/models/tinyasr-en-es-it-pt.tzf",
+    actual_size_bytes: null,
+  },
 ];
 
 let previewCleanupModels: ModelStatus[] = [

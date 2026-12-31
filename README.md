@@ -30,6 +30,7 @@ You can also download `Dicta_<version>_aarch64.dmg` directly from [GitHub Releas
 
 - **Global push-to-talk or toggle:** Hold `Fn / Globe` (or Right Option, Left Option, Right Command, Right Control) in any macOS app. Press `Esc` anytime to cancel; shortcut chords (`⌥+←`, `⌘+C`, `Fn+Backspace`) are automatically filtered out.
 - **Native Metal Whisper STT:** Persistent Metal `WhisperState` with safe dynamic `audio_ctx` tiers (`512` / `768` / `1024` / `1500`) — ~350 ms warm transcription on Apple M4 for `large-v3-turbo-q5_0`.
+- **Optional TinyASR engine:** a ~38 MB CPU-only model for Spanish and English, for the fastest transcription and the lowest memory use.
 - **Mutually exclusive cleanup engines (zero duplicate RAM):**
   - **In-app Metal GGUF:** Download Qwen2.5 (`0.5B`, `1.5B` recommended, `3B`) or pick any custom `.gguf` on disk (auto-detects ChatML / Llama 3 / Gemma / Mistral / Phi templates) with KV-cache prefix caching.
   - **Local or LAN Server (BYOM):** Connect Ollama, LM Studio, `llama-server`, or MLX-LM (localhost or LAN IP, optional Bearer API key). Switching immediately unloads the in-app GGUF from RAM.
@@ -64,11 +65,20 @@ Model weights are **not** bundled in this repository or `.dmg` — you download 
 | Whisper Base | STT (GGML) | ~148 MB | MIT |
 | Whisper Small *(recommended)* | STT (GGML) | ~488 MB | MIT |
 | Whisper Large v3 Turbo Q5 | STT (GGML) | ~574 MB | MIT |
+| TinyASR (ES/EN) | STT (CPU) | ~38 MB | Apache-2.0 (includes Silero VAD, MIT) |
 | Qwen2.5 0.5B Instruct Q4_K_M | Cleanup (GGUF) | ~380 MB | Apache-2.0 |
 | Qwen2.5 1.5B Instruct Q4_K_M *(recommended)* | Cleanup (GGUF) | ~941 MB | Apache-2.0 |
 | Qwen2.5 3B Instruct Q4_K_M | Cleanup (GGUF) | ~1.8 GB | Qwen Research (non-commercial) |
 
 You can also pick any local `.bin` Whisper model or `.gguf` cleanup model from disk.
+
+TinyASR recognizes one language per dictation. With the dictation language on Auto, a small detector picks Spanish or English before transcribing.
+
+### Third-party notices
+
+- **[tinyasr](https://github.com/dkaraush/tinyasr)** (library, and the [recognition and language detection models](https://huggingface.co/TelegramMessenger/TinyASR)): Apache License 2.0. The source is vendored in [`src-tauri/vendor/tinyasr`](./src-tauri/vendor/tinyasr) with its [license](./src-tauri/vendor/tinyasr/LICENSE).
+- The TinyASR models were trained primarily on **[YODAS v3](https://huggingface.co/datasets/espnet/yodas3)** (ESPnet), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). See the dataset card for per-source attribution.
+- **[Silero VAD](https://github.com/snakers4/silero-vad)** (voice detection model used by TinyASR): MIT License, Copyright (c) 2020-present Silero Team.
 
 ---
 

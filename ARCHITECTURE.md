@@ -30,12 +30,14 @@ Global Hotkey (CGEventTap + Wake Observer) / UI
 | File | Responsibility |
 | --- | --- |
 | `config.rs` | Persistent config at `~/Library/Application Support/ai.dotfn.dicta/config.json` (hotkey, trigger mode, language, STT & cleanup models, mutually exclusive `CleanupProvider`, custom glossary, learned replacements, target-anchor). |
-| `models.rs` | Whisper GGML & Qwen GGUF catalog, streaming downloads with progress/cancellation (`.part` → final file), and safe deletion with active-model reconciliation. |
+| `models.rs` | Whisper GGML, TinyASR & Qwen GGUF catalog, streaming downloads with progress/cancellation (`.part` → final file), pinned and checksum-verified multi-file downloads (TinyASR), and safe deletion with active-model reconciliation. |
 | `hotkey.rs` | Native macOS `CGEventTap` (`kCGEventFlagsChanged` + `kCGEventKeyDown`) on a dedicated `CFRunLoop`. Supports `Fn / Globe` (`63`/`179`) and right/left modifiers, cancels shortcut chords in Hold mode, aborts active recording on `Esc`, and re-enables automatically on sleep/wake. |
 | `macos/mod.rs` | Permission checks (`AXIsProcessTrusted`, `AVCaptureDevice`), System Settings deep links, floating HUD window styling (`NSStatusWindowLevel`, click-through), cursor context (`AXUIElement`), and `NSWorkspaceDidWakeNotification` observer. |
 | `macos/target_anchor.rs` | Captures app/window/tab/element snapshot at recording start; restores original window or browser tab if the user switched away just to read, or enters clipboard-safe return-to-target auto-paste. |
 | `pipeline/capture.rs` | Dedicated `cpal` thread with 120 s safety cap, zero-copy `stop_raw`, in-place 80 Hz Butterworth high-pass, adaptive `nnnoiseless` (RNNoise), `rubato` windowed-sinc resampling, and non-destructive edge prep. |
 | `pipeline/stt.rs` | Warm Metal `WhisperContext` + persistent `WhisperState`, safe `audio_ctx` tiers (`512`/`768`/`1024`/`1500`), deterministic greedy decode, and artifact/script filtering. |
+| `pipeline/stt_engine.rs` | Picks Whisper or TinyASR from the selected model file and keeps only that engine in memory. |
+| `pipeline/stt_tiny.rs` | TinyASR (vendored, CPU): warm model, high-priority thread, glossary as context, and `tinylid` ES/EN detection when the language is Auto. |
 | `pipeline/local_llm.rs` | Dedicated worker thread owning `(LlamaBackend, LlamaModel, LlamaContext)` on Metal with KV-cache prefix reuse, auto-detected chat templates (ChatML, Llama 3, Gemma, Mistral, Phi-3/4), and instant `unload_any()` RAM release. |
 | `pipeline/external_llm.rs` | Zero-polling OpenAI-compatible client (`/v1/chat/completions`, `/v1/models`, Ollama `/api/ps`) for Ollama, LM Studio, `llama-server`, MLX-LM, and LAN hosts (with optional Bearer API key). |
 | `pipeline/cleanup.rs` | Smart Bypass, deterministic ES/EN cleanup, balanced ES/EN punctuation polisher, numeric invariance + word-recall drift guard, and cursor-aware casing/formatting. |
