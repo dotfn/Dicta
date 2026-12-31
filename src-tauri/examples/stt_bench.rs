@@ -12,6 +12,7 @@
 //!   --correct <models dir>  also run the correction step, as the app would
 //!   --out <file.tsv>        write group, clip, reference, raw text, final text, ms, ms
 //!   --timing                time clips near 3, 8, 15 and 30 s, warm and reloading the model
+//!   --switch <model file>   memory in use while going back and forth between two models
 //!   --no-terms --no-bilingual --beam <n> --lead <ms>   vary TinyASR
 
 use dicta_lib::config::{AppConfig, LanguageChoice, ResolvedUiLanguage};
@@ -96,6 +97,24 @@ async fn main() {
     };
 
     println!("first run in this process: {:.0} ms", run(&clips[0]).1);
+    if let Some(other) = value("--switch") {
+        for path in [model.as_str(), other.as_str(), model.as_str(), other.as_str()] {
+            let clip = clips.first().expect("a clip");
+            let request = SttRequest {
+                language: clip.language,
+                ui_lang: ResolvedUiLanguage::Es,
+                initial_prompt: &prompt,
+                glossary: &[],
+                technical_terms: true,
+            };
+            engine
+                .transcribe(Path::new(path), &prepare_speech_for_stt(&clip.samples), request)
+                .expect("transcribe");
+            let name = Path::new(path).file_name().unwrap_or_default();
+            println!("after using {name:?}: {} MB", footprint_mb().0);
+        }
+        return;
+    }
     if has("--timing") {
         for target in [3.0, 8.0, 15.0, 30.0] {
             let distance = |c: &Clip| (c.samples.len() as f64 / 16_000.0 - target).abs();
