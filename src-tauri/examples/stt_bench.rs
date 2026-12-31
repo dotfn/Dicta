@@ -12,7 +12,7 @@
 //!   --correct <models dir>  also run the correction step, as the app would
 //!   --out <file.tsv>        write group, clip, reference, raw text, final text, ms, ms
 //!   --timing                time clips near 3, 8, 15 and 30 s, warm and reloading the model
-//!   --no-terms --no-bilingual --beam <n>   vary TinyASR
+//!   --no-terms --no-bilingual --beam <n> --lead <ms>   vary TinyASR
 
 use dicta_lib::config::{AppConfig, LanguageChoice, ResolvedUiLanguage};
 use dicta_lib::pipeline::capture::{prepare_speech_for_stt, process_raw_capture, RawCapturedAudio};
@@ -65,6 +65,9 @@ async fn main() {
     engine.tiny.options.bilingual = !has("--no-bilingual");
     if let Some(beam) = value("--beam") {
         engine.tiny.options.beam = beam.parse().expect("--beam <number>");
+    }
+    if let Some(ms) = value("--lead") {
+        engine.tiny.options.lead = ms.parse::<usize>().expect("--lead <ms>") * 16;
     }
     let clips = read_manifest(Path::new(manifest));
 
