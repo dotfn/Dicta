@@ -62,6 +62,7 @@ async fn main() {
         },
     };
     let prompt = config.whisper_initial_prompt();
+    let own_words = config.own_words();
     let mut engine = SttEngine::default();
     engine.tiny.options.bilingual = !has("--no-bilingual");
     if let Some(beam) = value("--beam") {
@@ -87,6 +88,7 @@ async fn main() {
             ui_lang: ResolvedUiLanguage::Es,
             initial_prompt: &prompt,
             glossary: &config.custom_words,
+            own_words: &own_words,
             technical_terms: !has("--no-terms"),
         };
         let samples = prepare_speech_for_stt(&audio.samples_16k);
@@ -105,6 +107,7 @@ async fn main() {
                 ui_lang: ResolvedUiLanguage::Es,
                 initial_prompt: &prompt,
                 glossary: &[],
+                own_words: &[],
                 technical_terms: true,
             };
             engine

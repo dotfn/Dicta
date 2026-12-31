@@ -425,6 +425,17 @@ impl AppConfig {
             .retain(|p| !p.from.eq_ignore_ascii_case(from.trim()));
     }
 
+    /// The glossary plus both sides of every learned correction. The built-in technical
+    /// dictionary leaves these alone, so a taught "queen → Quinn" still gets its turn.
+    pub fn own_words(&self) -> Vec<String> {
+        let learned = self.learned_replacements.iter();
+        self.custom_words
+            .iter()
+            .chain(learned.flat_map(|p| [&p.from, &p.to]))
+            .cloned()
+            .collect()
+    }
+
     /// Whisper's `initial_prompt` is a bias, not a translation layer: kept
     /// deliberately short so long lists don't hallucinate glossary terms.
     pub fn whisper_initial_prompt(&self) -> String {
@@ -477,6 +488,20 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn learned_corrections_are_safe_from_the_technical_dictionary() {
+        let mut config = AppConfig::default();
+        config.add_learned_replacement("queen", "Quinn");
+        let own = config.own_words();
+        for text in [
+            "Queen subió el modelo al servidor.",
+            "Quinn subió el modelo al servidor.",
+        ] {
+            assert_ne!(crate::pipeline::tech_terms::fix(text, &[]), text);
+            assert_eq!(crate::pipeline::tech_terms::fix(text, &own), text);
+        }
+    }
 
     #[test]
     fn legacy_config_defaults_to_hidden_hud() {

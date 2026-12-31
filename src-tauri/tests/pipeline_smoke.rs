@@ -34,6 +34,7 @@ async fn smoke_speech_engine_and_cleanup() {
         ui_lang: ResolvedUiLanguage::Es,
         initial_prompt: prompt,
         glossary: &glossary,
+        own_words: &glossary,
         technical_terms: true,
     };
 

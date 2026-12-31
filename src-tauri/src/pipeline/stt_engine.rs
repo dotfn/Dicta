@@ -11,6 +11,8 @@ pub struct SttRequest<'a> {
     /// Whisper's phrasing of the glossary; TinyASR takes the bare terms.
     pub initial_prompt: &'a str,
     pub glossary: &'a [String],
+    /// Words the user added or taught; the technical dictionary never changes them.
+    pub own_words: &'a [String],
     /// Built-in technical dictionary (TinyASR only).
     pub technical_terms: bool,
 }
@@ -100,6 +102,7 @@ mod tests {
                     ui_lang: ResolvedUiLanguage::Es,
                     initial_prompt: "",
                     glossary: &[],
+                    own_words: &[],
                     technical_terms: true,
                 },
             )

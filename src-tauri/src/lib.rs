@@ -612,6 +612,7 @@ fn finish_recording_and_process(app: AppHandle) {
         // 1. STT (CPU/Metal blocking work with hard timeout)
         let stt_language = cfg.language;
         let glossary = cfg.custom_words.clone();
+        let own_words = cfg.own_words();
         let technical_terms = cfg.fix_technical_terms;
         let samples = prepared_samples;
         let stt_join = tokio::time::timeout(
@@ -625,6 +626,7 @@ fn finish_recording_and_process(app: AppHandle) {
                         ui_lang,
                         initial_prompt: &initial_prompt,
                         glossary: &glossary,
+                        own_words: &own_words,
                         technical_terms,
                     },
                 )

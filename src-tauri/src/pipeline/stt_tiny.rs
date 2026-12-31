@@ -226,7 +226,7 @@ fn recognize(
     }
     let text = join_words(&words);
     Ok(if request.technical_terms {
-        tech_terms::fix(&text, request.glossary)
+        tech_terms::fix(&text, request.own_words)
     } else {
         text
     })
