@@ -285,6 +285,10 @@ fn merge_sentence(
         middle > start && middle < end
     };
     let replaced = words.iter().filter(|w| inside(w)).count();
+    // Far fewer words than were there: more likely a bad guess than a better reading.
+    if sentence.len() * 2 < replaced {
+        return;
+    }
     let needed = if replaced * 3 > sentence.len() {
         SURE_TO_REPLACE
     } else {
@@ -414,6 +418,16 @@ mod tests {
             &|_, _| 0.9,
         );
         assert_eq!(join_words(&words), "I will be there.");
+    }
+
+    #[test]
+    fn a_much_shorter_guess_never_replaces_what_was_heard() {
+        let base = said("uno dos tres cuatro cinco seis siete", 0.0);
+        let mut words = base.clone();
+        let mut guess = said("I see it.", 0.0);
+        guess[2].end = 3.5;
+        merge_sentence(&mut words, guess, TEN_SECONDS, &|_, _| 0.99);
+        assert_eq!(words, base);
     }
 
     #[test]
