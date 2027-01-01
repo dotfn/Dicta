@@ -361,8 +361,8 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       recommended: "Recommended",
       defaultTag: "Default",
       whisperSectionTitle: "Alternative: Whisper",
-      whisperSectionFooter: "Whisper is slower and heavier. It only helps if you dictate a lot of technical terms.",
-      offer: "Dicta has a faster, lighter speech model: TinyASR (38 MB).",
+      whisperSectionFooter: "Whisper is slower and heavier, but makes fewer mistakes, above all with technical terms.",
+      offer: "TinyASR (38 MB) is faster and lighter than Whisper, but makes more mistakes.",
       offerTry: "Try it",
       offerDismiss: "No, thanks",
       customSectionTitle: "Custom Model",
@@ -376,15 +376,15 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       catalog: {
         base: {
           name: "Whisper Base",
-          summary: "The lightest Whisper, and the least accurate.",
+          summary: "The lightest Whisper.",
         },
         small: {
           name: "Whisper Small",
-          summary: "Middle ground between speed and accuracy.",
+          summary: "Medium-sized Whisper.",
         },
         "large-v3-turbo-q5_0": {
           name: "Whisper Large v3 Turbo",
-          summary: "The most accurate Whisper for technical terms and names.",
+          summary: "The largest Whisper listed. Makes fewer mistakes than TinyASR.",
         },
         "tinyasr-es-en": {
           name: "TinyASR",
@@ -668,8 +668,8 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       recommended: "Recomendado",
       defaultTag: "Predeterminado",
       whisperSectionTitle: "Alternativa: Whisper",
-      whisperSectionFooter: "Whisper es más lento y pesado. Solo ayuda si dictás muchos términos técnicos.",
-      offer: "Dicta tiene un modelo de voz más rápido y liviano: TinyASR (38 MB).",
+      whisperSectionFooter: "Whisper es más lento y pesado, pero se equivoca menos, sobre todo con términos técnicos.",
+      offer: "TinyASR (38 MB) es más rápido y liviano que Whisper, pero se equivoca más.",
       offerTry: "Probarlo",
       offerDismiss: "No, gracias",
       customSectionTitle: "Modelo personalizado",
@@ -683,15 +683,15 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       catalog: {
         base: {
           name: "Whisper Base",
-          summary: "El Whisper más liviano y el menos preciso.",
+          summary: "El Whisper más liviano.",
         },
         small: {
           name: "Whisper Small",
-          summary: "Punto medio entre velocidad y precisión.",
+          summary: "Whisper de tamaño intermedio.",
         },
         "large-v3-turbo-q5_0": {
           name: "Whisper Large v3 Turbo",
-          summary: "El Whisper más preciso con términos técnicos y nombres.",
+          summary: "El Whisper más grande de la lista. Se equivoca menos que TinyASR.",
         },
         "tinyasr-es-en": {
           name: "TinyASR",

@@ -29,13 +29,13 @@ You can also download `Dicta_<version>_aarch64.dmg` directly from [GitHub Releas
 ## Highlights
 
 - **Global push-to-talk or toggle:** Hold `Fn / Globe` (or Right Option, Left Option, Right Command, Right Control) in any macOS app. Press `Esc` anytime to cancel; shortcut chords (`⌥+←`, `⌘+C`, `Fn+Backspace`) are automatically filtered out.
-- **TinyASR by default:** a ~38 MB speech model for Spanish and English that runs on the CPU, with the fastest transcription and the lowest memory use. New installs download it during setup.
-- **Whisper as an alternative:** slower and heavier; worth it only if you dictate a lot of technical terms. Persistent Metal `WhisperState` that always encodes the full 30 s window. Shortening it was faster but made the model repeat whole sentences. About 1.5 s per dictation on Apple M4 for `large-v3-turbo-q5_0`.
+- **TinyASR by default:** a ~38 MB speech model for Spanish and English that runs on the CPU, with the fastest transcription and the lowest memory use. It is the default because it is fast and light; it makes more mistakes than Whisper. New installs download it during setup.
+- **Whisper as an alternative:** slower and heavier, but makes fewer mistakes, above all with technical terms. Persistent Metal `WhisperState` that always encodes the full 30 s window. Shortening it was faster but made the model repeat whole sentences. About 1.5 s per dictation on Apple M4 for `large-v3-turbo-q5_0`.
 - **Mutually exclusive cleanup engines (zero duplicate RAM):**
   - **Rules-only (default on new installs):** `< 1 ms`, `0 MB` extra RAM. Removes fillers and words repeated by accident ("quiero que que el botón"), and keeps deliberate repeats ("muy muy", "no, no").
   - **In-app Metal GGUF:** Rewrites the text with a model, which takes longer and can change the meaning. Download Qwen2.5 (`0.5B`, `1.5B` recommended, `3B`) or pick any custom `.gguf` on disk (auto-detects ChatML / Llama 3 / Gemma / Mistral / Phi templates) with KV-cache prefix caching.
   - **Local or LAN Server (BYOM):** Connect Ollama, LM Studio, `llama-server`, or MLX-LM (localhost or LAN IP, optional Bearer API key). Switching immediately unloads the in-app GGUF from RAM.
-- **Strict word preservation & punctuation polish:** Anti-drift recall guard blocks LLMs from chopping real words, enforces numeric invariance, and balances ES/EN punctuation (`¿...?`, `¡...!`).
+- **Drift guard & punctuation polish:** When a model rewrites the text, a guard rejects results that lose too many words or change a number. Small changes can still get through. It also balances ES/EN punctuation (`¿...?`, `¡...!`).
 - **Target-anchor pasting:** Snapshots your active app, window, and tab when you start dictating. If you switch to another window or tab just to read while dictating, Dicta returns to your original input — or holds the text safely in the clipboard and auto-pastes as soon as you switch back.
 - **100 % local & private:** Audio lives strictly in RAM during recording and is freed right after transcription. History (last 20 dictations) lives in RAM for the current session only.
 

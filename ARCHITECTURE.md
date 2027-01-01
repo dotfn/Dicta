@@ -30,7 +30,7 @@ Global Hotkey (CGEventTap + Wake Observer) / UI
 | File | Responsibility |
 | --- | --- |
 | `config.rs` | Persistent config at `~/Library/Application Support/ai.dotfn.dicta/config.json` (hotkey, trigger mode, language, STT & cleanup models, mutually exclusive `CleanupProvider`, custom glossary, learned replacements, target-anchor). Without a file, `new_install()` picks TinyASR and rules-only cleanup; `Default` only fills in fields missing from an existing file, so updates never switch anyone's engine. |
-| `models.rs` | Whisper GGML, TinyASR & Qwen GGUF catalog, streaming downloads with progress/cancellation (`.part` → final file), pinned and checksum-verified multi-file downloads (TinyASR), and safe deletion with active-model reconciliation. |
+| `models.rs` | Whisper GGML, TinyASR & Qwen GGUF catalog, streaming downloads with progress, cancellation and a stall limit (each attempt writes its own `.part` files), pinned and checksum-verified multi-file downloads (TinyASR), and safe deletion with active-model reconciliation. |
 | `hotkey.rs` | Native macOS `CGEventTap` (`kCGEventFlagsChanged` + `kCGEventKeyDown`) on a dedicated `CFRunLoop`. Supports `Fn / Globe` (`63`/`179`) and right/left modifiers, cancels shortcut chords in Hold mode, aborts active recording on `Esc`, and re-enables automatically on sleep/wake. |
 | `macos/mod.rs` | Permission checks (`AXIsProcessTrusted`, `AVCaptureDevice`), System Settings deep links, floating HUD window styling (`NSStatusWindowLevel`, click-through), cursor context (`AXUIElement`), and `NSWorkspaceDidWakeNotification` observer. |
 | `macos/target_anchor.rs` | Captures app/window/tab/element snapshot at recording start; restores original window or browser tab if the user switched away just to read, or enters clipboard-safe return-to-target auto-paste. |
@@ -42,7 +42,7 @@ Global Hotkey (CGEventTap + Wake Observer) / UI
 | `pipeline/local_llm.rs` | Dedicated worker thread owning `(LlamaBackend, LlamaModel, LlamaContext)` on Metal with KV-cache prefix reuse, auto-detected chat templates (ChatML, Llama 3, Gemma, Mistral, Phi-3/4), and instant `unload_any()` RAM release. |
 | `pipeline/external_llm.rs` | Zero-polling OpenAI-compatible client (`/v1/chat/completions`, `/v1/models`, Ollama `/api/ps`) for Ollama, LM Studio, `llama-server`, MLX-LM, and LAN hosts (with optional Bearer API key). |
 | `pipeline/cleanup.rs` | Smart Bypass, deterministic ES/EN cleanup, balanced ES/EN punctuation polisher, numeric invariance + word-recall drift guard, and cursor-aware casing/formatting. |
-| `pipeline/repeats.rs` | Removes words and short groups repeated by accident, in every cleanup mode. Keeps emphasis, names, numbers and idioms such as "paso a paso a". |
+| `pipeline/repeats.rs` | Removes words and short groups repeated by accident, in every cleanup mode. Keeps the user's own words, emphasis, names, numbers, spelled letters and idioms such as "paso a paso a". |
 | `pipeline/learning.rs` | Extracts single-word deterministic replacements when the user fixes a dictation in History. |
 | `pipeline/inject.rs` | Safe clipboard placement, `CGEvent` `⌘V` synthesis, and payload-verified delayed auto-paste. |
 | `updater.rs` | Install-channel detection (`Homebrew` vs `Direct` DMG vs `Dev`) and GitHub Releases check so Homebrew installs defer to `brew upgrade --cask dicta` while direct DMG installs use `tauri-plugin-updater`. |
