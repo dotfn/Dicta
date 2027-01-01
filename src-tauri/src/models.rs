@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,7 +117,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             filename: TINYASR_ASR_FILE.to_string(),
             url: tinyasr_url!("en-es-it-pt.tzf.gz").to_string(),
             size_mb: 38,
-            summary: "El más rápido y liviano, sin usar la GPU. Español e inglés.".to_string(),
+            summary: "Rápido y liviano, sin usar la GPU. Español e inglés.".to_string(),
             license: "Apache-2.0".to_string(),
             recommended: true,
             files: tinyasr_files(),
@@ -127,7 +128,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             filename: "ggml-base.bin".to_string(),
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin".to_string(),
             size_mb: 148,
-            summary: "Ultraligero y muy rápido en Metal. Ideal para probar o equipos con poca RAM.".to_string(),
+            summary: "El Whisper más liviano.".to_string(),
             license: "MIT".to_string(),
             recommended: false,
             files: Vec::new(),
@@ -138,7 +139,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             filename: "ggml-small.bin".to_string(),
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin".to_string(),
             size_mb: 488,
-            summary: "Mejor equilibrio velocidad/precisión en español e inglés para dictado diario.".to_string(),
+            summary: "Whisper de tamaño intermedio.".to_string(),
             license: "MIT".to_string(),
             recommended: false,
             files: Vec::new(),
@@ -149,7 +150,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             filename: "ggml-large-v3-turbo-q5_0.bin".to_string(),
             url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin".to_string(),
             size_mb: 574,
-            summary: "Máxima fidelidad en acentos, nombres propios y cambio ES/EN en Apple Silicon.".to_string(),
+            summary: "El Whisper más grande de la lista. Se equivoca menos que TinyASR.".to_string(),
             license: "MIT".to_string(),
             recommended: false,
             files: Vec::new(),
@@ -306,123 +307,58 @@ pub async fn download_model(
     }
 
     let final_path = models_dir.join(&spec.filename);
-    let part_path = models_dir.join(format!("{}.part", spec.filename));
-
-    let client = reqwest::Client::builder()
-        .user_agent("dicta/0.1 (macOS Apple Silicon)")
-        .build()
-        .map_err(|e| match lang {
-            ResolvedUiLanguage::En => format!("Failed to initialize HTTP client: {e}"),
-            ResolvedUiLanguage::Es => format!("Error iniciando cliente HTTP: {e}"),
-        })?;
-
-    let response = client
-        .get(&spec.url)
-        .send()
-        .await
-        .map_err(|e| match lang {
-            ResolvedUiLanguage::En => format!("Could not connect to download {}: {e}", spec.name),
-            ResolvedUiLanguage::Es => {
-                format!("No se pudo conectar para descargar {}: {e}", spec.name)
-            }
-        })?;
-
-    if !response.status().is_success() {
-        return Err(match lang {
-            ResolvedUiLanguage::En => {
-                format!("HTTP {} while downloading {}", response.status(), spec.name)
-            }
-            ResolvedUiLanguage::Es => format!(
-                "Error HTTP {} al descargar {}",
-                response.status(),
-                spec.name
-            ),
-        });
-    }
-
-    let total_bytes = response
-        .content_length()
-        .unwrap_or(spec.size_mb * 1024 * 1024);
-
-    let mut file = fs::File::create(&part_path).map_err(|e| match lang {
-        ResolvedUiLanguage::En => format!("Could not create temporary file: {e}"),
-        ResolvedUiLanguage::Es => format!("No se pudo crear archivo temporal: {e}"),
+    let client = download_client(STALL_LIMIT).map_err(|e| match lang {
+        ResolvedUiLanguage::En => format!("Failed to initialize HTTP client: {e}"),
+        ResolvedUiLanguage::Es => format!("Error iniciando cliente HTTP: {e}"),
     })?;
+    let attempt = DownloadAttempt::new(&models_dir, vec![spec.filename.clone()]);
 
-    let mut stream = response.bytes_stream();
-    let mut downloaded: u64 = 0;
     let mut last_emitted_pct: i32 = -1;
-
-    while let Some(chunk_res) = stream.next().await {
-        if cancel_flag.load(Ordering::Relaxed) {
-            let _ = fs::remove_file(&part_path);
-            let _ = app.emit(
-                "model-download-progress",
-                DownloadProgressEvent {
-                    model_id: model_id.clone(),
-                    downloaded_bytes: downloaded,
-                    total_bytes,
-                    percent: 0.0,
-                    status: "cancelled".to_string(),
-                    message: Some(match lang {
-                        ResolvedUiLanguage::En => "Download cancelled".to_string(),
-                        ResolvedUiLanguage::Es => "Descarga cancelada".to_string(),
-                    }),
-                },
-            );
-            return Err(DOWNLOAD_CANCELLED_ERR.to_string());
-        }
-
-        let chunk = chunk_res.map_err(|e| {
-            let _ = fs::remove_file(&part_path);
-            match lang {
-                ResolvedUiLanguage::En => format!("Error reading download stream: {e}"),
-                ResolvedUiLanguage::Es => format!("Error leyendo flujo de descarga: {e}"),
-            }
-        })?;
-
-        file.write_all(&chunk).map_err(|e| {
-            let _ = fs::remove_file(&part_path);
-            match lang {
-                ResolvedUiLanguage::En => format!("Error writing model to disk: {e}"),
-                ResolvedUiLanguage::Es => format!("Error escribiendo modelo en disco: {e}"),
-            }
-        })?;
-
-        downloaded += chunk.len() as u64;
-        let pct = if total_bytes > 0 {
-            ((downloaded as f64 / total_bytes as f64) * 100.0).min(100.0) as f32
+    let res = fetch_single(&client, &spec, &attempt, &cancel_flag, lang, |downloaded, total| {
+        let percent = if total > 0 {
+            ((downloaded as f64 / total as f64) * 100.0).min(100.0) as f32
         } else {
             0.0
         };
-
-        let rounded = pct as i32;
-        if rounded != last_emitted_pct {
-            last_emitted_pct = rounded;
+        if percent as i32 != last_emitted_pct {
+            last_emitted_pct = percent as i32;
             let _ = app.emit(
                 "model-download-progress",
                 DownloadProgressEvent {
                     model_id: model_id.clone(),
                     downloaded_bytes: downloaded,
-                    total_bytes,
-                    percent: pct,
+                    total_bytes: total,
+                    percent,
                     status: "downloading".to_string(),
                     message: None,
                 },
             );
         }
-    }
+    })
+    .await;
 
-    file.flush().map_err(|e| match lang {
-        ResolvedUiLanguage::En => format!("Error finishing write: {e}"),
-        ResolvedUiLanguage::Es => format!("Error finalizando escritura: {e}"),
-    })?;
-    drop(file);
-
-    fs::rename(&part_path, &final_path).map_err(|e| match lang {
-        ResolvedUiLanguage::En => format!("Could not move downloaded model: {e}"),
-        ResolvedUiLanguage::Es => format!("No se pudo mover el modelo descargado: {e}"),
-    })?;
+    let downloaded = match res {
+        Ok(downloaded) => downloaded,
+        Err(err) => {
+            if err == DOWNLOAD_CANCELLED_ERR {
+                let _ = app.emit(
+                    "model-download-progress",
+                    DownloadProgressEvent {
+                        model_id,
+                        downloaded_bytes: 0,
+                        total_bytes: spec.size_mb * 1024 * 1024,
+                        percent: 0.0,
+                        status: "cancelled".to_string(),
+                        message: Some(match lang {
+                            ResolvedUiLanguage::En => "Download cancelled".to_string(),
+                            ResolvedUiLanguage::Es => "Descarga cancelada".to_string(),
+                        }),
+                    },
+                );
+            }
+            return Err(err);
+        }
+    };
 
     let _ = app.emit(
         "model-download-progress",
@@ -442,10 +378,149 @@ pub async fn download_model(
     Ok(final_path)
 }
 
-fn part_path_of(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".part");
-    PathBuf::from(name)
+/// A server that sends nothing for this long is given up on.
+const STALL_LIMIT: Duration = Duration::from_secs(30);
+
+fn download_client(stall_limit: Duration) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent("dicta/0.1 (macOS Apple Silicon)")
+        .connect_timeout(stall_limit)
+        .read_timeout(stall_limit)
+        .build()
+}
+
+/// Waits for `work`, but gives up as soon as the user cancels, also while nothing arrives.
+async fn unless_cancelled<T>(
+    cancel_flag: &AtomicBool,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    let cancelled = async {
+        while !cancel_flag.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = cancelled => Err(DOWNLOAD_CANCELLED_ERR.to_string()),
+        done = work => Ok(done),
+    }
+}
+
+/// The temporary files of one download. Their names belong to this attempt alone, so an old
+/// one still winding down cannot touch the files of a new one. Dropping it deletes whatever
+/// was not installed.
+struct DownloadAttempt {
+    models_dir: PathBuf,
+    filenames: Vec<String>,
+    id: uuid::Uuid,
+}
+
+impl DownloadAttempt {
+    fn new(models_dir: &Path, filenames: Vec<String>) -> Self {
+        Self {
+            models_dir: models_dir.to_path_buf(),
+            filenames,
+            id: uuid::Uuid::new_v4(),
+        }
+    }
+
+    fn part(&self, filename: &str) -> PathBuf {
+        self.models_dir.join(format!("{filename}.{}.part", self.id))
+    }
+
+    /// Moves the finished files into place, main file last: the model only shows up (and
+    /// only becomes selectable) once everything it needs is there.
+    fn install(&self) -> std::io::Result<()> {
+        for filename in self.filenames.iter().rev() {
+            fs::rename(self.part(filename), self.models_dir.join(filename))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for DownloadAttempt {
+    fn drop(&mut self) {
+        for filename in &self.filenames {
+            let _ = fs::remove_file(self.part(filename));
+        }
+    }
+}
+
+/// Deletes the temporary files of catalog models that a closed app left behind. Only for
+/// startup, when no download can be running.
+pub fn remove_stale_parts(models_dir: &Path) {
+    let filenames: Vec<String> = catalog()
+        .into_iter()
+        .chain(cleanup_catalog())
+        .flat_map(|spec| {
+            let extra: Vec<String> = spec.files.iter().map(|f| f.filename.to_string()).collect();
+            std::iter::once(spec.filename).chain(extra)
+        })
+        .collect();
+    for entry in fs::read_dir(models_dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".part") && filenames.iter().any(|f| name.starts_with(&format!("{f}."))) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Downloads and installs a model made of one plain file. `on_progress` gets the bytes
+/// received and the expected total. Returns the size.
+async fn fetch_single(
+    client: &reqwest::Client,
+    spec: &ModelSpec,
+    attempt: &DownloadAttempt,
+    cancel_flag: &AtomicBool,
+    lang: ResolvedUiLanguage,
+    mut on_progress: impl FnMut(u64, u64),
+) -> Result<u64, String> {
+    let response = unless_cancelled(cancel_flag, client.get(&spec.url).send())
+        .await?
+        .map_err(|e| match lang {
+            ResolvedUiLanguage::En => format!("Could not connect to download {}: {e}", spec.name),
+            ResolvedUiLanguage::Es => {
+                format!("No se pudo conectar para descargar {}: {e}", spec.name)
+            }
+        })?;
+    if !response.status().is_success() {
+        let status = response.status();
+        return Err(match lang {
+            ResolvedUiLanguage::En => format!("HTTP {status} while downloading {}", spec.name),
+            ResolvedUiLanguage::Es => format!("Error HTTP {status} al descargar {}", spec.name),
+        });
+    }
+    let total = response
+        .content_length()
+        .unwrap_or(spec.size_mb * 1024 * 1024);
+
+    let write_error = |e: std::io::Error| match lang {
+        ResolvedUiLanguage::En => format!("Error writing model to disk: {e}"),
+        ResolvedUiLanguage::Es => format!("Error escribiendo modelo en disco: {e}"),
+    };
+    let mut file = fs::File::create(attempt.part(&spec.filename)).map_err(write_error)?;
+    let mut stream = response.bytes_stream();
+    let mut downloaded = 0u64;
+    while let Some(chunk) = unless_cancelled(cancel_flag, stream.next()).await? {
+        let chunk = chunk.map_err(|e| match lang {
+            ResolvedUiLanguage::En => format!("Error reading download stream: {e}"),
+            ResolvedUiLanguage::Es => format!("Error leyendo flujo de descarga: {e}"),
+        })?;
+        file.write_all(&chunk).map_err(write_error)?;
+        downloaded += chunk.len() as u64;
+        on_progress(downloaded, total);
+    }
+    file.flush().map_err(write_error)?;
+    drop(file);
+    attempt.install().map_err(|e| move_error(&e, lang))?;
+    Ok(downloaded)
+}
+
+fn move_error(e: &std::io::Error, lang: ResolvedUiLanguage) -> String {
+    match lang {
+        ResolvedUiLanguage::En => format!("Could not move downloaded model: {e}"),
+        ResolvedUiLanguage::Es => format!("No se pudo mover el modelo descargado: {e}"),
+    }
 }
 
 /// A file that refuses to grow past the size the finished model must have.
@@ -517,16 +592,6 @@ impl VerifiedGunzip {
     }
 }
 
-/// Moves verified `.part` files into place, main file last: the model only shows up (and
-/// only becomes selectable) once everything it needs is there.
-fn install_parts(models_dir: &Path, files: &[ModelFile]) -> std::io::Result<()> {
-    for file in files.iter().rev() {
-        let path = models_dir.join(file.filename);
-        fs::rename(part_path_of(&path), path)?;
-    }
-    Ok(())
-}
-
 /// Downloads a multi-file model as one item: one progress bar, all files or none.
 async fn download_model_files(
     app: AppHandle,
@@ -556,25 +621,20 @@ async fn download_model_files(
     };
 
     let mut last_pct = u64::MAX;
-    let res = fetch_model_parts(&models_dir, &spec.files, &cancel_flag, lang, |done| {
+    let attempt = DownloadAttempt::new(
+        &models_dir,
+        spec.files.iter().map(|f| f.filename.to_string()).collect(),
+    );
+    let fetched = fetch_model_parts(STALL_LIMIT, &attempt, &spec.files, &cancel_flag, lang, |done| {
         let pct = done * 100 / total_bytes.max(1);
         if pct != last_pct {
             last_pct = pct;
             emit(done, "downloading", None);
         }
     })
-    .await
-    .and_then(|()| {
-        install_parts(&models_dir, &spec.files).map_err(|e| match lang {
-            ResolvedUiLanguage::En => format!("Could not move downloaded model: {e}"),
-            ResolvedUiLanguage::Es => format!("No se pudo mover el modelo descargado: {e}"),
-        })
-    });
+    .await;
 
-    if let Err(err) = res {
-        for file in &spec.files {
-            let _ = fs::remove_file(part_path_of(&models_dir.join(file.filename)));
-        }
+    if let Err(err) = fetched.and_then(|()| attempt.install().map_err(|e| move_error(&e, lang))) {
         if err == DOWNLOAD_CANCELLED_ERR {
             emit(
                 0,
@@ -602,7 +662,8 @@ async fn download_model_files(
 /// Downloads, decompresses and verifies every file into its `.part`. `on_progress` gets the
 /// compressed bytes received so far across all files.
 async fn fetch_model_parts(
-    models_dir: &Path,
+    stall_limit: Duration,
+    attempt: &DownloadAttempt,
     files: &[ModelFile],
     cancel_flag: &AtomicBool,
     lang: ResolvedUiLanguage,
@@ -623,26 +684,17 @@ async fn fetch_model_parts(
         (_, ResolvedUiLanguage::Es) => format!("Error escribiendo modelo en disco: {e}"),
     };
 
-    let client = reqwest::Client::builder()
-        .user_agent("dicta/0.1 (macOS Apple Silicon)")
-        .build()
-        .map_err(|e| network(&e))?;
+    let client = download_client(stall_limit).map_err(|e| network(&e))?;
 
     let mut downloaded = 0u64;
     for file in files {
-        let response = client
-            .get(file.url)
-            .send()
-            .await
+        let response = unless_cancelled(cancel_flag, client.get(file.url).send())
+            .await?
             .and_then(|r| r.error_for_status())
             .map_err(|e| network(&e))?;
-        let part = part_path_of(&models_dir.join(file.filename));
-        let mut out = VerifiedGunzip::create(&part, file.installed_bytes).map_err(disk)?;
+        let mut out = VerifiedGunzip::create(&attempt.part(file.filename), file.installed_bytes).map_err(disk)?;
         let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            if cancel_flag.load(Ordering::Relaxed) {
-                return Err(DOWNLOAD_CANCELLED_ERR.to_string());
-            }
+        while let Some(chunk) = unless_cancelled(cancel_flag, stream.next()).await? {
             let chunk = chunk.map_err(|e| network(&e))?;
             out.write(&chunk).map_err(disk)?;
             downloaded += chunk.len() as u64;
@@ -792,13 +844,6 @@ where
 
     for path in &companions {
         let _ = fs::remove_file(path);
-        let _ = fs::remove_file(part_path_of(path));
-    }
-
-    // Also remove any stale `.part` file for this model (safe because it is not downloading).
-    let part_path = models_dir.join(format!("{}.part", spec.filename));
-    if part_path.exists() {
-        let _ = fs::remove_file(&part_path);
     }
 
     let models = match kind {
@@ -1353,14 +1398,15 @@ mod tests {
             gz_sha256: Box::leak(sha.into_boxed_str()),
             installed_bytes: body.len() as u64,
         };
-        let part = part_path_of(&root.join(file.filename));
+        let attempt = DownloadAttempt::new(&root, vec![file.filename.to_string()]);
+        let part = attempt.part(file.filename);
 
         let mut ok = VerifiedGunzip::create(&part, file.installed_bytes).unwrap();
         for chunk in gz.chunks(7) {
             ok.write(chunk).unwrap();
         }
         ok.finish(&file).expect("intact download");
-        install_parts(&root, std::slice::from_ref(&file)).unwrap();
+        attempt.install().unwrap();
         assert_eq!(fs::read(root.join("a.bin")).unwrap(), body);
         assert!(!part.exists());
 
@@ -1376,27 +1422,134 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// A local server that announces 1000 bytes, sends three and then goes quiet.
+    fn stalled_server() -> String {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut socket in listener.incoming().flatten() {
+                let _ = socket.read(&mut [0; 2048]);
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nabc");
+                open.push(socket);
+            }
+        });
+        url
+    }
+
+    /// Runs both kinds of download against the stalled server and returns their errors.
+    async fn errors_when_stalled(root: &Path, limit: Duration, cancel: &AtomicBool) -> [String; 2] {
+        let url = stalled_server();
+        let spec = ModelSpec {
+            url: url.clone(),
+            ..find_spec("small").unwrap()
+        };
+        let single = DownloadAttempt::new(root, vec![spec.filename.clone()]);
+        let client = download_client(limit).unwrap();
+        let files = [ModelFile {
+            url: Box::leak(url.into_boxed_str()),
+            ..tinyasr_files()[0]
+        }];
+        let several = DownloadAttempt::new(root, vec![files[0].filename.to_string()]);
+        let lang = ResolvedUiLanguage::En;
+        let (a, b) = tokio::join!(
+            fetch_single(&client, &spec, &single, cancel, lang, |_, _| {}),
+            fetch_model_parts(limit, &several, &files, cancel, lang, |_| {}),
+        );
+        [a.unwrap_err(), b.unwrap_err()]
+    }
+
+    #[tokio::test]
+    async fn a_stalled_download_can_be_cancelled() {
+        let root = make_temp_dir("stalled-cancel");
+        let cancel = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let (errors, ()) = tokio::join!(
+            errors_when_stalled(&root, Duration::from_secs(60), &cancel),
+            async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                // Both have started writing, so there is something to clean up.
+                assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+                cancel.store(true, Ordering::Relaxed);
+            }
+        );
+        assert_eq!(errors, [DOWNLOAD_CANCELLED_ERR, DOWNLOAD_CANCELLED_ERR]);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_stalled_download_gives_up_by_itself() {
+        let root = make_temp_dir("stalled-timeout");
+        let started = std::time::Instant::now();
+        let errors =
+            errors_when_stalled(&root, Duration::from_millis(300), &AtomicBool::new(false)).await;
+        assert!(errors.iter().all(|e| e != DOWNLOAD_CANCELLED_ERR));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_old_attempt_never_touches_a_new_one() {
+        let root = make_temp_dir("attempts");
+        let names = vec!["a.bin".to_string(), "b.bin".to_string()];
+        let old = DownloadAttempt::new(&root, names.clone());
+        let new = DownloadAttempt::new(&root, names.clone());
+        for name in &names {
+            fs::write(old.part(name), "old").unwrap();
+            fs::write(new.part(name), "new").unwrap();
+        }
+        drop(old);
+        new.install().unwrap();
+        drop(new);
+        for name in &names {
+            assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "new");
+        }
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn startup_removes_only_leftover_parts_of_catalog_models() {
+        let root = make_temp_dir("leftovers");
+        for name in ["ggml-small.bin", "ggml-small.bin.part", "ggml-small.bin.1.part", "mine.part"] {
+            fs::write(root.join(name), "x").unwrap();
+        }
+        remove_stale_parts(&root);
+        assert!(root.join("ggml-small.bin").exists() && root.join("mine.part").exists());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// Real download into a temp folder (network): `cargo test --lib -- --ignored real_tinyasr`
     #[tokio::test]
     #[ignore]
     async fn real_tinyasr_download_installs_completely() {
         let root = make_temp_dir("tiny-real");
         let files = tinyasr_files();
+        let attempt = DownloadAttempt::new(
+            &root,
+            files.iter().map(|f| f.filename.to_string()).collect(),
+        );
+        let limit = Duration::from_secs(30);
         let cancelled = AtomicBool::new(true);
-        let err = fetch_model_parts(&root, &files, &cancelled, ResolvedUiLanguage::En, |_| {})
+        let err = fetch_model_parts(limit, &attempt, &files, &cancelled, ResolvedUiLanguage::En, |_| {})
             .await
             .unwrap_err();
         assert_eq!(err, DOWNLOAD_CANCELLED_ERR);
         assert!(!tinyasr_status(&root).installed);
 
         let mut seen = 0;
-        fetch_model_parts(&root, &files, &AtomicBool::new(false), ResolvedUiLanguage::En, |d| {
+        fetch_model_parts(limit, &attempt, &files, &AtomicBool::new(false), ResolvedUiLanguage::En, |d| {
             seen = d
         })
         .await
         .expect("download");
         assert!(!tinyasr_status(&root).installed, "not installed before the final move");
-        install_parts(&root, &files).unwrap();
+        attempt.install().unwrap();
         assert!(tinyasr_status(&root).installed);
         assert_eq!(seen, files.iter().map(|f| f.gz_bytes).sum::<u64>());
         let _ = fs::remove_dir_all(&root);

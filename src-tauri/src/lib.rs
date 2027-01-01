@@ -196,6 +196,32 @@ pub struct ActiveDownload {
     pub cancel: Arc<AtomicBool>,
 }
 
+type DownloadSlot = Mutex<Option<ActiveDownload>>;
+
+/// Registers a new download, cancels the one it replaces and returns the flag that stops it.
+fn begin_download(slot: &DownloadSlot, model_id: &str) -> Arc<AtomicBool> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut active) = slot.lock() {
+        let replaced = active.replace(ActiveDownload {
+            model_id: model_id.to_string(),
+            cancel: Arc::clone(&cancel),
+        });
+        if let Some(old) = replaced {
+            old.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+    cancel
+}
+
+/// Frees the slot, unless a newer download has taken it.
+fn end_download(slot: &DownloadSlot, cancel: &Arc<AtomicBool>) {
+    if let Ok(mut active) = slot.lock() {
+        if active.as_ref().is_some_and(|d| Arc::ptr_eq(&d.cancel, cancel)) {
+            *active = None;
+        }
+    }
+}
+
 pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub config_path: PathBuf,
@@ -1359,34 +1385,30 @@ async fn download_whisper_model(
     state: State<'_, AppState>,
     model_id: String,
 ) -> Result<String, String> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    if let Ok(mut guard) = state.active_download.lock() {
-        *guard = Some(ActiveDownload {
-            model_id: model_id.clone(),
-            cancel: Arc::clone(&cancel_flag),
-        });
-    }
+    let chosen_before = state.snapshot_config();
+    let cancel_flag = begin_download(&state.active_download, &model_id);
 
     let models_dir = state.models_dir.clone();
     let ui_lang = state.resolved_ui_language();
-    let res =
-        models::download_model(app.clone(), models_dir, model_id.clone(), cancel_flag, ui_lang)
-            .await;
-
-    if let Ok(mut guard) = state.active_download.lock() {
-        *guard = None;
-    }
+    let res = models::download_model(
+        app.clone(),
+        models_dir,
+        model_id.clone(),
+        Arc::clone(&cancel_flag),
+        ui_lang,
+    )
+    .await;
+    end_download(&state.active_download, &cancel_flag);
 
     let path = res?;
 
-    // Automatically select the downloaded model if none is active yet or user downloaded it
-    let mut cfg = state.snapshot_config();
-    cfg.select_model(&model_id);
-    let _ = cfg.save(&state.config_path);
-    if let Ok(mut guard) = state.config.write() {
-        *guard = cfg;
+    // Use the new model, unless the user picked another one while it was downloading.
+    if let Ok(mut cfg) = state.config.write() {
+        if cfg.select_downloaded(&model_id, &chosen_before) {
+            let _ = cfg.save(&state.config_path);
+            state.stt.invalidate_cache();
+        }
     }
-    state.stt.invalidate_cache();
 
     Ok(path.to_string_lossy().to_string())
 }
@@ -1452,23 +1474,19 @@ async fn download_cleanup_model(
     state: State<'_, AppState>,
     model_id: String,
 ) -> Result<String, String> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    if let Ok(mut guard) = state.active_download.lock() {
-        *guard = Some(ActiveDownload {
-            model_id: model_id.clone(),
-            cancel: Arc::clone(&cancel_flag),
-        });
-    }
+    let cancel_flag = begin_download(&state.active_download, &model_id);
 
     let models_dir = state.models_dir.clone();
     let ui_lang = state.resolved_ui_language();
-    let res =
-        models::download_model(app.clone(), models_dir, model_id.clone(), cancel_flag, ui_lang)
-            .await;
-
-    if let Ok(mut guard) = state.active_download.lock() {
-        *guard = None;
-    }
+    let res = models::download_model(
+        app.clone(),
+        models_dir,
+        model_id.clone(),
+        Arc::clone(&cancel_flag),
+        ui_lang,
+    )
+    .await;
+    end_download(&state.active_download, &cancel_flag);
 
     let path = res?;
 
@@ -1774,6 +1792,7 @@ pub fn run() {
             let config_path = app_data_dir.join("config.json");
             let models_dir = app_data_dir.join("models");
             let _ = std::fs::create_dir_all(&models_dir);
+            models::remove_stale_parts(&models_dir);
 
             let mut loaded_config = AppConfig::load(&config_path);
             if loaded_config.migrate_tinyasr_choice(&models_dir) {
@@ -1903,6 +1922,18 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_download_cannot_free_the_slot_of_a_new_one() {
+        let slot = Mutex::new(None);
+        let old = begin_download(&slot, "small");
+        let new = begin_download(&slot, "small");
+        assert!(old.load(Ordering::Relaxed) && !new.load(Ordering::Relaxed));
+        end_download(&slot, &old);
+        assert!(slot.lock().unwrap().is_some());
+        end_download(&slot, &new);
+        assert!(slot.lock().unwrap().is_none());
+    }
 
     #[test]
     fn silence_abort_leaves_tracker_idle_and_allows_immediate_next_dictation() {

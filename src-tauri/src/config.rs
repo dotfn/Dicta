@@ -280,6 +280,16 @@ pub struct AppConfig {
     pub tinyasr_offer_dismissed: bool,
 }
 
+/// Words the automatic fixes must not touch: the glossary and both sides of each taught
+/// correction.
+pub fn own_words(custom_words: &[String], learned: &[LearnedReplacement]) -> Vec<String> {
+    custom_words
+        .iter()
+        .chain(learned.iter().flat_map(|p| [&p.from, &p.to]))
+        .cloned()
+        .collect()
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -364,6 +374,23 @@ impl AppConfig {
         }
     }
 
+    /// Whether the speech model is still the one chosen in `earlier`.
+    pub fn same_speech_model(&self, earlier: &Self) -> bool {
+        self.speech_engine == earlier.speech_engine
+            && self.model_id == earlier.model_id
+            && self.custom_model_path == earlier.custom_model_path
+    }
+
+    /// Makes a model active once downloaded, unless the user chose another one since
+    /// `at_start`. Returns whether it did.
+    pub fn select_downloaded(&mut self, model_id: &str, at_start: &Self) -> bool {
+        let untouched = self.same_speech_model(at_start);
+        if untouched {
+            self.select_model(model_id);
+        }
+        untouched
+    }
+
     pub fn save(&self, config_path: &Path) -> Result<(), String> {
         let lang = self.ui_language.resolve(&crate::macos::preferred_languages());
         if let Some(parent) = config_path.parent() {
@@ -445,12 +472,7 @@ impl AppConfig {
     /// The glossary plus both sides of every learned correction. The built-in technical
     /// dictionary leaves these alone, so a taught "queen → Quinn" still gets its turn.
     pub fn own_words(&self) -> Vec<String> {
-        let learned = self.learned_replacements.iter();
-        self.custom_words
-            .iter()
-            .chain(learned.flat_map(|p| [&p.from, &p.to]))
-            .cloned()
-            .collect()
+        own_words(&self.custom_words, &self.learned_replacements)
     }
 
     /// Whisper's `initial_prompt` is a bias, not a translation layer: kept
@@ -564,6 +586,26 @@ mod tests {
             assert!(!kept.tinyasr_offer_dismissed);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_finished_download_respects_a_choice_made_meanwhile() {
+        let start = AppConfig::new_install();
+        let mut untouched = AppConfig {
+            language: LanguageChoice::Es,
+            ..start.clone()
+        };
+        assert!(untouched.select_downloaded(crate::models::TINYASR_MODEL_ID, &start));
+        assert_eq!(untouched.speech_engine, SpeechEngine::Tinyasr);
+
+        let mut own_file = AppConfig {
+            speech_engine: SpeechEngine::Whisper,
+            custom_model_path: Some("/tmp/mine.bin".to_string()),
+            ..start.clone()
+        };
+        assert!(!own_file.select_downloaded(crate::models::TINYASR_MODEL_ID, &start));
+        assert_eq!(own_file.speech_engine, SpeechEngine::Whisper);
+        assert_eq!(own_file.custom_model_path.as_deref(), Some("/tmp/mine.bin"));
     }
 
     #[test]
