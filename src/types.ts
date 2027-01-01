@@ -78,7 +78,7 @@ export function activeModelId(config: AppConfig): string | null {
 /** Config after picking a catalog model. */
 export function withModel(config: AppConfig, modelId: string): AppConfig {
   return modelId === TINYASR_MODEL_ID
-    ? { ...config, speech_engine: "tinyasr" }
+    ? { ...config, speech_engine: "tinyasr", tinyasr_offer_dismissed: true }
     : { ...config, speech_engine: "whisper", model_id: modelId, custom_model_path: null };
 }
 
@@ -106,6 +106,8 @@ export interface AppConfig {
   hud_idle_mode: HudIdleMode;
   ui_language: UiLanguage;
   onboarding_completed: boolean;
+  /** Whisper users see one notice about TinyASR, until they try it or say no. */
+  tinyasr_offer_dismissed: boolean;
 }
 
 export interface PipelineStateEvent {

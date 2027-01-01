@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Check,
@@ -20,6 +20,7 @@ import type {
   ResolvedUiLanguage,
   UiLanguage,
 } from "../types";
+import { TINYASR_MODEL_ID, activeModelId } from "../types";
 
 interface OnboardingViewProps {
   config: AppConfig;
@@ -61,11 +62,24 @@ export function OnboardingView({
   const trafficLights = isTauriRuntime() && IS_MAC;
   const micReady = permissions.microphone === "authorized";
   const axReady = permissions.accessibility;
-  const anyModelReady =
-    Boolean(config.custom_model_path) || models.some((m) => m.installed);
-  const allReady = micReady && axReady && anyModelReady;
+  const currentModelId = activeModelId(config);
+  const modelReady =
+    currentModelId === null ||
+    models.some((m) => m.spec.id === currentModelId && m.installed);
+  const allReady = micReady && axReady && modelReady;
   const isDownloading = downloadProgress?.status === "downloading";
   const hotkeyMeta = t.hotkeys[config.hotkey] ?? t.hotkeys.right_option;
+
+  // A new install starts with TinyASR chosen, so fetch it without asking. Once: cancelling
+  // must not start it again.
+  const offeredDownload = useRef(false);
+  const needsTinyAsr =
+    currentModelId === TINYASR_MODEL_ID && models.length > 0 && !modelReady;
+  useEffect(() => {
+    if (!needsTinyAsr || offeredDownload.current) return;
+    offeredDownload.current = true;
+    if (!isDownloading) void onDownloadModel(TINYASR_MODEL_ID);
+  }, [needsTinyAsr, isDownloading, onDownloadModel]);
 
   const handleRefreshPerms = async () => {
     setCheckingPerms(true);
@@ -244,6 +258,7 @@ export function OnboardingView({
 
             <Section
               title={t.onboarding.modelSection}
+              footer={t.models.whisperSectionFooter}
               action={
                 <button
                   type="button"
@@ -267,7 +282,7 @@ export function OnboardingView({
                         </span>
                         {item.spec.recommended && (
                           <span className="mac-pill-tag">
-                            {t.models.recommended}
+                            {t.models.defaultTag}
                           </span>
                         )}
                         <span className="mac-mono tabular">

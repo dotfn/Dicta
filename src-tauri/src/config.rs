@@ -276,6 +276,8 @@ pub struct AppConfig {
     pub hud_idle_mode: HudIdleMode,
     pub ui_language: UiLanguage,
     pub onboarding_completed: bool,
+    /// Whisper users see one notice about TinyASR, until they try it or say no.
+    pub tinyasr_offer_dismissed: bool,
 }
 
 impl Default for AppConfig {
@@ -285,7 +287,7 @@ impl Default for AppConfig {
             trigger_mode: TriggerMode::Hold,
             language: LanguageChoice::Auto,
             speech_engine: SpeechEngine::Whisper,
-            model_id: "small".to_string(),
+            model_id: crate::models::DEFAULT_WHISPER_ID.to_string(),
             custom_model_path: None,
             cleanup_enabled: true,
             cleanup_intensity: CleanupIntensity::Medium,
@@ -312,6 +314,7 @@ impl Default for AppConfig {
             hud_idle_mode: HudIdleMode::Hidden,
             ui_language: UiLanguage::System,
             onboarding_completed: false,
+            tinyasr_offer_dismissed: false,
         }
     }
 }
@@ -320,7 +323,20 @@ impl AppConfig {
     pub fn load(config_path: &Path) -> Self {
         match fs::read_to_string(config_path) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::new_install(),
             Err(_) => Self::default(),
+        }
+    }
+
+    /// What a Mac without a config file starts with. `Default` is different on purpose: it
+    /// fills in the fields missing from an existing file, and changing it would move people
+    /// who never asked for it to another engine.
+    pub fn new_install() -> Self {
+        Self {
+            speech_engine: SpeechEngine::Tinyasr,
+            cleanup_provider: CleanupProvider::RulesOnly,
+            tinyasr_offer_dismissed: true,
+            ..Self::default()
         }
     }
 
@@ -340,6 +356,7 @@ impl AppConfig {
     pub fn select_model(&mut self, model_id: &str) {
         if model_id == crate::models::TINYASR_MODEL_ID {
             self.speech_engine = SpeechEngine::Tinyasr;
+            self.tinyasr_offer_dismissed = true;
         } else {
             self.speech_engine = SpeechEngine::Whisper;
             self.model_id = model_id.to_string();
@@ -524,6 +541,29 @@ mod tests {
         assert!(parsed.learned_replacements.iter().any(|p| {
             p.from.eq_ignore_ascii_case("qam") && p.to == "Qwen"
         }));
+    }
+
+    #[test]
+    fn only_a_mac_without_a_config_starts_with_tinyasr() {
+        let dir = std::env::temp_dir().join(format!("dicta-config-{}", std::process::id()));
+        let path = dir.join("config.json");
+        let fresh = AppConfig::load(&path);
+        assert_eq!(fresh.speech_engine, SpeechEngine::Tinyasr);
+        assert_eq!(fresh.cleanup_provider, CleanupProvider::RulesOnly);
+        assert!(fresh.tinyasr_offer_dismissed);
+        // Versions without TinyASR read this field and need a Whisper model in it.
+        assert!(crate::models::find_spec(&fresh.model_id)
+            .is_some_and(|m| m.filename.starts_with("ggml-")));
+
+        std::fs::create_dir_all(&dir).unwrap();
+        for existing in [r#"{"model_id":"small","onboarding_completed":true}"#, "not json"] {
+            std::fs::write(&path, existing).unwrap();
+            let kept = AppConfig::load(&path);
+            assert_eq!(kept.speech_engine, SpeechEngine::Whisper);
+            assert_eq!(kept.cleanup_provider, CleanupProvider::InApp);
+            assert!(!kept.tinyasr_offer_dismissed);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

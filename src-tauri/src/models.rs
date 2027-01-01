@@ -104,8 +104,23 @@ pub struct DownloadProgressEvent {
     pub message: Option<String>,
 }
 
+/// Goes in `model_id` when nobody chose a Whisper model.
+pub const DEFAULT_WHISPER_ID: &str = "small";
+
+/// Speech models, the default first.
 pub fn catalog() -> Vec<ModelSpec> {
     vec![
+        ModelSpec {
+            id: TINYASR_MODEL_ID.to_string(),
+            name: "TinyASR (ES/EN)".to_string(),
+            filename: TINYASR_ASR_FILE.to_string(),
+            url: tinyasr_url!("en-es-it-pt.tzf.gz").to_string(),
+            size_mb: 38,
+            summary: "El más rápido y liviano, sin usar la GPU. Español e inglés.".to_string(),
+            license: "Apache-2.0".to_string(),
+            recommended: true,
+            files: tinyasr_files(),
+        },
         ModelSpec {
             id: "base".to_string(),
             name: "Whisper Base (Multilingüe)".to_string(),
@@ -125,7 +140,7 @@ pub fn catalog() -> Vec<ModelSpec> {
             size_mb: 488,
             summary: "Mejor equilibrio velocidad/precisión en español e inglés para dictado diario.".to_string(),
             license: "MIT".to_string(),
-            recommended: true,
+            recommended: false,
             files: Vec::new(),
         },
         ModelSpec {
@@ -138,17 +153,6 @@ pub fn catalog() -> Vec<ModelSpec> {
             license: "MIT".to_string(),
             recommended: false,
             files: Vec::new(),
-        },
-        ModelSpec {
-            id: TINYASR_MODEL_ID.to_string(),
-            name: "TinyASR (ES/EN)".to_string(),
-            filename: TINYASR_ASR_FILE.to_string(),
-            url: tinyasr_url!("en-es-it-pt.tzf.gz").to_string(),
-            size_mb: 38,
-            summary: "Muy liviano y rápido, sin usar la GPU. Un solo idioma por dictado y menos preciso con términos técnicos.".to_string(),
-            license: "Apache-2.0".to_string(),
-            recommended: false,
-            files: tinyasr_files(),
         },
     ]
 }
@@ -264,7 +268,7 @@ pub fn is_ready(models_dir: &Path, model_path: &Path) -> bool {
         .map_or_else(|| model_path.exists(), |m| m.installed)
 }
 
-/// The Whisper model to use when the selected one is gone: recommended first.
+/// The Whisper model to use when the selected one is gone: the usual one first.
 pub fn fallback_whisper_id(models_dir: &Path) -> Option<String> {
     let installed: Vec<ModelSpec> = list_models_status(models_dir)
         .into_iter()
@@ -273,7 +277,7 @@ pub fn fallback_whisper_id(models_dir: &Path) -> Option<String> {
         .collect();
     installed
         .iter()
-        .find(|s| s.recommended)
+        .find(|s| s.id == DEFAULT_WHISPER_ID)
         .or(installed.first())
         .map(|s| s.id.clone())
 }
@@ -1227,11 +1231,12 @@ mod tests {
     }
 
     #[test]
-    fn whisper_small_stays_the_recommended_default() {
+    fn tinyasr_is_the_only_recommended_speech_model() {
         let recommended: Vec<_> = catalog().into_iter().filter(|m| m.recommended).collect();
         assert_eq!(recommended.len(), 1);
-        assert_eq!(recommended[0].id, "small");
-        assert_eq!(AppConfig::default().model_id, "small");
+        assert_eq!(recommended[0].id, TINYASR_MODEL_ID);
+        assert_eq!(catalog()[0].id, TINYASR_MODEL_ID);
+        assert_eq!(AppConfig::default().model_id, DEFAULT_WHISPER_ID);
     }
 
     #[test]

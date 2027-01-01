@@ -103,6 +103,12 @@ export interface TranslationDict {
     sectionTitle: string;
     sectionFooter: string;
     recommended: string;
+    defaultTag: string;
+    whisperSectionTitle: string;
+    whisperSectionFooter: string;
+    offer: string;
+    offerTry: string;
+    offerDismiss: string;
     customSectionTitle: string;
     customFileLabel: string;
     dialogTitle: string;
@@ -353,6 +359,12 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       sectionTitle: "Speech Models",
       sectionFooter: "Downloaded once to Application Support and run locally on Apple Silicon.",
       recommended: "Recommended",
+      defaultTag: "Default",
+      whisperSectionTitle: "Alternative: Whisper",
+      whisperSectionFooter: "Whisper is slower and heavier. It only helps if you dictate a lot of technical terms.",
+      offer: "Dicta has a faster, lighter speech model: TinyASR (38 MB).",
+      offerTry: "Try it",
+      offerDismiss: "No, thanks",
       customSectionTitle: "Custom Model",
       customFileLabel: "Local GGML file (.bin)",
       dialogTitle: "Select Whisper GGML file (.bin)",
@@ -364,19 +376,19 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       catalog: {
         base: {
           name: "Whisper Base",
-          summary: "Fastest and lightweight. Good for quick tests.",
+          summary: "The lightest Whisper, and the least accurate.",
         },
         small: {
           name: "Whisper Small",
-          summary: "Best balance of speed and accuracy for English and Spanish.",
+          summary: "Middle ground between speed and accuracy.",
         },
         "large-v3-turbo-q5_0": {
           name: "Whisper Large v3 Turbo",
-          summary: "Highest accuracy for accents, names, and ES/EN switching.",
+          summary: "The most accurate Whisper for technical terms and names.",
         },
         "tinyasr-es-en": {
           name: "TinyASR",
-          summary: "Tiny and very fast, no GPU. One language per dictation; weaker on technical terms.",
+          summary: "Fast and light, without the GPU. For English and Spanish.",
         },
       },
     },
@@ -389,13 +401,13 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       light: "Light",
       medium: "Medium",
       providerLabel: "Cleanup engine",
-      providerHint: "Only one engine stays active in RAM at a time.",
+      providerHint: "Rules are instant. A model also rewrites, but takes longer and can change the meaning.",
       providerAria: "Cleanup engine",
       providerInApp: "In-app",
       providerExternal: "Local server",
       providerRulesOnly: "Rules only",
       rulesOnlyFooter:
-        "Instant deterministic ES/EN cleanup (< 1 ms, 0 MB RAM). In-app GGUF weights are unloaded from memory.",
+        "Instant and model-free. Removes fillers and words repeated by accident.",
       customGgufLabel: "Custom GGUF file (.gguf)",
       customGgufDialogTitle: "Select local GGUF model (.gguf)",
       externalSectionTitle: "Local or LAN Server (Ollama, LM Studio, MLX)",
@@ -482,7 +494,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
     onboarding: {
       title: "Setup",
       headline: "Set up Dicta",
-      subtitle: "Allow two macOS permissions and pick a local speech model.",
+      subtitle: "Allow two macOS permissions while the speech model downloads.",
       permissionsSection: "Permissions",
       microphoneHint: "Captures audio locally while you dictate.",
       accessibilityHint: (keyLabel) =>
@@ -654,6 +666,12 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       sectionFooter:
         "Se descargan una sola vez en Application Support y corren en local en Apple Silicon.",
       recommended: "Recomendado",
+      defaultTag: "Predeterminado",
+      whisperSectionTitle: "Alternativa: Whisper",
+      whisperSectionFooter: "Whisper es más lento y pesado. Solo ayuda si dictás muchos términos técnicos.",
+      offer: "Dicta tiene un modelo de voz más rápido y liviano: TinyASR (38 MB).",
+      offerTry: "Probarlo",
+      offerDismiss: "No, gracias",
       customSectionTitle: "Modelo personalizado",
       customFileLabel: "Archivo GGML (.bin)",
       dialogTitle: "Seleccionar archivo GGML (.bin)",
@@ -665,19 +683,19 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       catalog: {
         base: {
           name: "Whisper Base",
-          summary: "El más rápido y liviano. Ideal para probar.",
+          summary: "El Whisper más liviano y el menos preciso.",
         },
         small: {
           name: "Whisper Small",
-          summary: "Mejor equilibrio entre velocidad y precisión en español e inglés.",
+          summary: "Punto medio entre velocidad y precisión.",
         },
         "large-v3-turbo-q5_0": {
           name: "Whisper Large v3 Turbo",
-          summary: "Máxima precisión en acentos, nombres propios y cambio ES/EN.",
+          summary: "El Whisper más preciso con términos técnicos y nombres.",
         },
         "tinyasr-es-en": {
           name: "TinyASR",
-          summary: "Diminuto y muy rápido, sin GPU. Un idioma por dictado; más flojo en términos técnicos.",
+          summary: "Rápido y liviano, sin usar la GPU. Para español e inglés.",
         },
       },
     },
@@ -690,13 +708,13 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       light: "Suave",
       medium: "Media",
       providerLabel: "Motor de limpieza",
-      providerHint: "Solo queda un motor activo en RAM a la vez para ahorrar recursos.",
+      providerHint: "Las reglas son instantáneas. Un modelo además reescribe, pero tarda más y puede cambiar el sentido.",
       providerAria: "Motor de limpieza",
       providerInApp: "En la app",
       providerExternal: "Servidor local",
       providerRulesOnly: "Solo reglas",
       rulesOnlyFooter:
-        "Limpieza determinista ES/EN instantánea (< 1 ms, 0 MB RAM). El modelo GGUF interno se descarga de la memoria.",
+        "Instantánea y sin modelo. Quita muletillas y palabras repetidas sin querer.",
       customGgufLabel: "Archivo GGUF propio (.gguf)",
       customGgufDialogTitle: "Seleccionar modelo local (.gguf)",
       externalSectionTitle: "Servidor local o en red (Ollama, LM Studio, MLX)",
@@ -785,7 +803,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
     onboarding: {
       title: "Configuración",
       headline: "Configura Dicta",
-      subtitle: "Autoriza dos permisos de macOS y elige un modelo de voz local.",
+      subtitle: "Autoriza dos permisos de macOS mientras se descarga el modelo de voz.",
       permissionsSection: "Permisos",
       microphoneHint: "Captura audio local mientras dictas.",
       accessibilityHint: (keyLabel) =>

@@ -64,16 +64,17 @@ const DEFAULT_CUSTOM_WORDS = [
 ];
 
 // Browser-only preview state so the UI can be rendered & audited in Chromium outside Tauri
+const previewNewInstall = previewParams()?.get("view") === "onboarding";
 let previewConfig: AppConfig = {
   hotkey: "right_option",
   trigger_mode: "hold",
   language: "auto",
-  speech_engine: "whisper",
+  speech_engine: previewNewInstall ? "tinyasr" : "whisper",
   model_id: "small",
   custom_model_path: null,
   cleanup_enabled: true,
   cleanup_intensity: "medium",
-  cleanup_provider: "in_app",
+  cleanup_provider: previewNewInstall ? "rules_only" : "in_app",
   cleanup_model_id: "qwen2.5-1.5b-q4_k_m",
   custom_cleanup_model_path: null,
   external_llm_url: "http://127.0.0.1:11434/v1",
@@ -86,11 +87,26 @@ let previewConfig: AppConfig = {
   anchor_target_on_start: true,
   hud_idle_mode: "hidden",
   ui_language: readForcedLangFromUrl() ?? "system",
-  onboarding_completed:
-    previewParams()?.get("view") !== "onboarding",
+  onboarding_completed: !previewNewInstall,
+  tinyasr_offer_dismissed: previewNewInstall,
 };
 
 let previewModels: ModelStatus[] = [
+  {
+    spec: {
+      id: "tinyasr-es-en",
+      name: "TinyASR",
+      filename: "tinyasr-en-es-it-pt.tzf",
+      url: "",
+      size_mb: 38,
+      summary: "Tiny and very fast, no GPU.",
+      license: "Apache-2.0",
+      recommended: true,
+    },
+    installed: false,
+    local_path: "~/Library/Application Support/ai.dotfn.dicta/models/tinyasr-en-es-it-pt.tzf",
+    actual_size_bytes: null,
+  },
   {
     spec: {
       id: "base",
@@ -115,7 +131,7 @@ let previewModels: ModelStatus[] = [
       size_mb: 488,
       summary: "Best balance of speed and accuracy.",
       license: "MIT",
-      recommended: true,
+      recommended: false,
     },
     installed: true,
     local_path: "~/Library/Application Support/ai.dotfn.dicta/models/ggml-small.bin",
@@ -135,21 +151,6 @@ let previewModels: ModelStatus[] = [
     installed: false,
     local_path:
       "~/Library/Application Support/ai.dotfn.dicta/models/ggml-large-v3-turbo-q5_0.bin",
-    actual_size_bytes: null,
-  },
-  {
-    spec: {
-      id: "tinyasr-es-en",
-      name: "TinyASR",
-      filename: "tinyasr-en-es-it-pt.tzf",
-      url: "",
-      size_mb: 38,
-      summary: "Tiny and very fast, no GPU.",
-      license: "Apache-2.0",
-      recommended: false,
-    },
-    installed: false,
-    local_path: "~/Library/Application Support/ai.dotfn.dicta/models/tinyasr-en-es-it-pt.tzf",
     actual_size_bytes: null,
   },
 ];
