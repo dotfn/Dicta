@@ -4,6 +4,7 @@ pub mod external_llm;
 pub mod inject;
 pub mod learning;
 pub mod local_llm;
+pub mod repeats;
 pub mod stt;
 pub mod stt_engine;
 pub mod stt_tiny;
