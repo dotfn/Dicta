@@ -1,18 +1,19 @@
 use dicta_lib::config::{CleanupIntensity, LanguageChoice, ResolvedUiLanguage};
 use dicta_lib::pipeline::capture::prepare_speech_for_stt;
 use dicta_lib::pipeline::cleanup::{clean_transcript, CleanupSource};
-use dicta_lib::pipeline::stt::WhisperEngine;
+use dicta_lib::pipeline::stt_engine::{SttEngine, SttRequest};
 use std::path::PathBuf;
 
-/// End-to-end Metal Whisper + local GGUF cleanup smoke test.
+/// End-to-end speech engine + local GGUF cleanup smoke test. The model file picks the
+/// engine: a `ggml-*.bin` runs Whisper, a `*.tzf` (with its two companion files) TinyASR.
 /// Run manually with:
 ///   DICTA_TEST_MODEL=/path/to/ggml-small.bin DICTA_TEST_PCM=/path/to/audio_16k_f32.pcm \
 ///   cargo test --test pipeline_smoke -- --ignored --nocapture
 #[tokio::test]
 #[ignore]
-async fn smoke_metal_whisper_and_cleanup() {
+async fn smoke_speech_engine_and_cleanup() {
     let model_path = PathBuf::from(
-        std::env::var("DICTA_TEST_MODEL").expect("set DICTA_TEST_MODEL to a ggml .bin file"),
+        std::env::var("DICTA_TEST_MODEL").expect("set DICTA_TEST_MODEL to a model file"),
     );
     let pcm_path = PathBuf::from(
         std::env::var("DICTA_TEST_PCM").expect("set DICTA_TEST_PCM to raw 16kHz mono f32le PCM"),
@@ -25,21 +26,28 @@ async fn smoke_metal_whisper_and_cleanup() {
         .collect();
     let samples = prepare_speech_for_stt(&raw_samples);
 
-    let engine = WhisperEngine::new();
+    let engine = SttEngine::default();
     let prompt = "dicta, dotfn, Tauri, Metal, Whisper";
+    let glossary: Vec<String> = prompt.split(", ").map(str::to_string).collect();
+    let request = SttRequest {
+        language: LanguageChoice::Auto,
+        ui_lang: ResolvedUiLanguage::Es,
+        initial_prompt: prompt,
+        glossary: &glossary,
+        own_words: &glossary,
+        technical_terms: true,
+    };
 
     // Cold run (includes Metal model load + Flash Attention + reusable WhisperState init)
     let cold = engine
         .transcribe(
             &model_path,
             &samples,
-            LanguageChoice::Auto,
-            ResolvedUiLanguage::Es,
-            prompt,
+            request,
         )
-        .expect("cold metal transcribe");
+        .expect("cold transcribe");
     println!(
-        "[SMOKE] Cold Metal STT ({} ms): {}",
+        "[SMOKE] Cold STT ({} ms): {}",
         cold.elapsed_ms, cold.text
     );
     assert!(!cold.text.trim().is_empty(), "expected non-empty STT text");
@@ -49,13 +57,11 @@ async fn smoke_metal_whisper_and_cleanup() {
         .transcribe(
             &model_path,
             &samples,
-            LanguageChoice::Auto,
-            ResolvedUiLanguage::Es,
-            prompt,
+            request,
         )
-        .expect("warm metal transcribe");
+        .expect("warm transcribe");
     println!(
-        "[SMOKE] Warm Metal STT ({} ms): {}",
+        "[SMOKE] Warm STT ({} ms): {}",
         warm.elapsed_ms, warm.text
     );
     assert!(!warm.text.trim().is_empty());

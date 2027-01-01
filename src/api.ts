@@ -19,6 +19,7 @@ import type {
   ReleaseCheckResult,
   SystemLocaleInfo,
 } from "./types";
+import { activeModelId, withModel } from "./types";
 
 export function isTauriRuntime(): boolean {
   return (
@@ -63,15 +64,17 @@ const DEFAULT_CUSTOM_WORDS = [
 ];
 
 // Browser-only preview state so the UI can be rendered & audited in Chromium outside Tauri
+const previewNewInstall = previewParams()?.get("view") === "onboarding";
 let previewConfig: AppConfig = {
   hotkey: "right_option",
   trigger_mode: "hold",
   language: "auto",
+  speech_engine: previewNewInstall ? "tinyasr" : "whisper",
   model_id: "small",
   custom_model_path: null,
   cleanup_enabled: true,
   cleanup_intensity: "medium",
-  cleanup_provider: "in_app",
+  cleanup_provider: previewNewInstall ? "rules_only" : "in_app",
   cleanup_model_id: "qwen2.5-1.5b-q4_k_m",
   custom_cleanup_model_path: null,
   external_llm_url: "http://127.0.0.1:11434/v1",
@@ -79,15 +82,31 @@ let previewConfig: AppConfig = {
   external_llm_api_key: "",
   custom_words: [...DEFAULT_CUSTOM_WORDS],
   learned_replacements: [{ from: "qam", to: "Qwen" }],
+  fix_technical_terms: true,
   auto_paste: true,
   anchor_target_on_start: true,
   hud_idle_mode: "hidden",
   ui_language: readForcedLangFromUrl() ?? "system",
-  onboarding_completed:
-    previewParams()?.get("view") !== "onboarding",
+  onboarding_completed: !previewNewInstall,
+  tinyasr_offer_dismissed: previewNewInstall,
 };
 
 let previewModels: ModelStatus[] = [
+  {
+    spec: {
+      id: "tinyasr-es-en",
+      name: "TinyASR",
+      filename: "tinyasr-en-es-it-pt.tzf",
+      url: "",
+      size_mb: 38,
+      summary: "Fast and light, without the GPU.",
+      license: "Apache-2.0",
+      recommended: true,
+    },
+    installed: false,
+    local_path: "~/Library/Application Support/ai.dotfn.dicta/models/tinyasr-en-es-it-pt.tzf",
+    actual_size_bytes: null,
+  },
   {
     spec: {
       id: "base",
@@ -95,7 +114,7 @@ let previewModels: ModelStatus[] = [
       filename: "ggml-base.bin",
       url: "",
       size_mb: 148,
-      summary: "Fastest and lightweight.",
+      summary: "The lightest Whisper.",
       license: "MIT",
       recommended: false,
     },
@@ -110,9 +129,9 @@ let previewModels: ModelStatus[] = [
       filename: "ggml-small.bin",
       url: "",
       size_mb: 488,
-      summary: "Best balance of speed and accuracy.",
+      summary: "Medium-sized Whisper.",
       license: "MIT",
-      recommended: true,
+      recommended: false,
     },
     installed: true,
     local_path: "~/Library/Application Support/ai.dotfn.dicta/models/ggml-small.bin",
@@ -125,7 +144,7 @@ let previewModels: ModelStatus[] = [
       filename: "ggml-large-v3-turbo-q5_0.bin",
       url: "",
       size_mb: 574,
-      summary: "Highest accuracy for accents and names.",
+      summary: "The largest Whisper listed.",
       license: "MIT",
       recommended: false,
     },
@@ -314,7 +333,7 @@ export const api = {
           ? { ...m, installed: true, actual_size_bytes: m.spec.size_mb * 1024 * 1024 }
           : m,
       );
-      previewConfig = { ...previewConfig, model_id: modelId, custom_model_path: null };
+      previewConfig = withModel(previewConfig, modelId);
       return `/preview/${modelId}.bin`;
     }
     return invoke<string>("download_whisper_model", { modelId });
@@ -334,15 +353,15 @@ export const api = {
         m.spec.id === modelId ? { ...m, installed: false, actual_size_bytes: null } : m,
       );
       let switched_to_model_id: string | null = null;
-      if (!previewConfig.custom_model_path && previewConfig.model_id === modelId) {
+      if (activeModelId(previewConfig) === modelId) {
         const fallback =
           previewModels.find((m) => m.installed && m.spec.recommended) ??
           previewModels.find((m) => m.installed);
         if (fallback) {
-          previewConfig = { ...previewConfig, model_id: fallback.spec.id };
+          previewConfig = withModel(previewConfig, fallback.spec.id);
           switched_to_model_id = fallback.spec.id;
         } else {
-          previewConfig = { ...previewConfig, model_id: "" };
+          previewConfig = withModel(previewConfig, "");
         }
       }
       return {

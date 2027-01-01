@@ -103,6 +103,12 @@ export interface TranslationDict {
     sectionTitle: string;
     sectionFooter: string;
     recommended: string;
+    defaultTag: string;
+    whisperSectionTitle: string;
+    whisperSectionFooter: string;
+    offer: string;
+    offerTry: string;
+    offerDismiss: string;
     customSectionTitle: string;
     customFileLabel: string;
     dialogTitle: string;
@@ -163,6 +169,8 @@ export interface TranslationDict {
     glossaryAdd: string;
     glossaryEmpty: string;
     glossaryRemoveAria: (word: string) => string;
+    technicalTermsLabel: string;
+    technicalTermsHint: string;
     learnedTitle: string;
     learnedHint: string;
     learnedEmpty: string;
@@ -298,11 +306,11 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       cleaning: "Cleaning text",
       pasted: "Pasted",
       error: "Check notice",
-      modelMissing: "Whisper model required",
+      modelMissing: "Speech model required",
       permissionsNeeded: "Permissions required",
       holdPrompt: (keyLabel) => `Hold ${keyLabel} in any app to dictate.`,
       togglePrompt: (keyLabel) => `Press ${keyLabel} in any app to start or stop.`,
-      modelMissingHint: "Download a local Whisper model in Models to start dictating.",
+      modelMissingHint: "Download a local speech model in Models to start dictating.",
       permissionsNeededHint: "Allow Microphone and Accessibility below to enable global dictation.",
       openModels: "Open Models",
       openSetup: "Open Setup",
@@ -315,7 +323,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       hold: "Hold",
       toggle: "Toggle",
       dictationLanguageLabel: "Dictation language",
-      dictationLanguageHint: "Spoken language recognized by Whisper.",
+      dictationLanguageHint: "The language you speak when dictating.",
       dictationLanguageAria: "Dictation language",
       auto: "Auto",
       indicatorSection: "Floating Indicator & Paste",
@@ -348,9 +356,15 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       shortcutInactive: "Inactive",
     },
     models: {
-      sectionTitle: "Whisper Models",
+      sectionTitle: "Speech Models",
       sectionFooter: "Downloaded once to Application Support and run locally on Apple Silicon.",
       recommended: "Recommended",
+      defaultTag: "Default",
+      whisperSectionTitle: "Alternative: Whisper",
+      whisperSectionFooter: "Whisper is slower and heavier, but makes fewer mistakes, above all with technical terms.",
+      offer: "TinyASR (38 MB) is faster and lighter than Whisper, but makes more mistakes.",
+      offerTry: "Try it",
+      offerDismiss: "No, thanks",
       customSectionTitle: "Custom Model",
       customFileLabel: "Local GGML file (.bin)",
       dialogTitle: "Select Whisper GGML file (.bin)",
@@ -362,15 +376,19 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       catalog: {
         base: {
           name: "Whisper Base",
-          summary: "Fastest and lightweight. Good for quick tests.",
+          summary: "The lightest Whisper.",
         },
         small: {
           name: "Whisper Small",
-          summary: "Best balance of speed and accuracy for English and Spanish.",
+          summary: "Medium-sized Whisper.",
         },
         "large-v3-turbo-q5_0": {
           name: "Whisper Large v3 Turbo",
-          summary: "Highest accuracy for accents, names, and ES/EN switching.",
+          summary: "The largest Whisper listed. Makes fewer mistakes than TinyASR.",
+        },
+        "tinyasr-es-en": {
+          name: "TinyASR",
+          summary: "Fast and light, without the GPU. For English and Spanish.",
         },
       },
     },
@@ -383,13 +401,13 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       light: "Light",
       medium: "Medium",
       providerLabel: "Cleanup engine",
-      providerHint: "Only one engine stays active in RAM at a time.",
+      providerHint: "Rules are instant. A model also rewrites, but takes longer and can change the meaning.",
       providerAria: "Cleanup engine",
       providerInApp: "In-app",
       providerExternal: "Local server",
       providerRulesOnly: "Rules only",
       rulesOnlyFooter:
-        "Instant deterministic ES/EN cleanup (< 1 ms, 0 MB RAM). In-app GGUF weights are unloaded from memory.",
+        "Instant and model-free. Removes fillers and words repeated by accident.",
       customGgufLabel: "Custom GGUF file (.gguf)",
       customGgufDialogTitle: "Select local GGUF model (.gguf)",
       externalSectionTitle: "Local or LAN Server (Ollama, LM Studio, MLX)",
@@ -437,11 +455,13 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
         "um, uh... let's meet tomorrow at two, actually at three in the office.Also check dotfn.dev",
       sampleAria: "Sample transcript for cleanup",
       glossaryTitle: "Custom words",
-      glossaryHint: "Names, acronyms, or terms Whisper and cleanup should recognize (up to 50).",
+      glossaryHint: "Names, acronyms, or terms dictation and cleanup should recognize (up to 50).",
       glossaryPlaceholder: "Add a word or name…",
       glossaryAdd: "Add",
       glossaryEmpty: "No custom words yet.",
       glossaryRemoveAria: (word) => `Remove ${word}`,
+      technicalTermsLabel: "Fix technical terms",
+      technicalTermsHint: "Writes Qwen, merge, or GitHub when TinyASR hears something similar.",
       learnedTitle: "Learned corrections",
       learnedHint: "Applied deterministically before cleanup with zero latency.",
       learnedEmpty: "Edit any dictation in History to teach single-word fixes.",
@@ -474,14 +494,14 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
     onboarding: {
       title: "Setup",
       headline: "Set up Dicta",
-      subtitle: "Allow two macOS permissions and pick a local Whisper model.",
+      subtitle: "Allow two macOS permissions while the speech model downloads.",
       permissionsSection: "Permissions",
       microphoneHint: "Captures audio locally while you dictate.",
       accessibilityHint: (keyLabel) =>
         `Listens for ${keyLabel} and pastes text at your cursor.`,
       enableInSettings: "Open Settings",
       request: "Allow",
-      modelSection: "Whisper Model",
+      modelSection: "Speech Model",
       customBinButton: "Local .bin",
       testSection: "Quick Test",
       testFooter: (cap) =>
@@ -505,7 +525,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       readyReturnToField: "Ready · Return to field (⌘V)",
       errorFallback: "Dictation error",
       micPermissionRequired: "Microphone permission required",
-      modelMissing: "Whisper model required",
+      modelMissing: "Speech model required",
       sttTimeout: "Transcription timed out",
       minimalBarAria: (cap) => `Dicta ready (${cap})`,
     },
@@ -536,7 +556,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       privacyLabel: "Privacy",
       privacyValue: "100% local · Zero audio saved or uploaded",
       engineLabel: "Inference",
-      engineValue: "whisper.cpp + llama.cpp (Metal)",
+      engineValue: "whisper.cpp + llama.cpp (Metal) · tinyasr (CPU)",
       stackLabel: "Built with",
       stackValue: "Tauri 2 · Rust · React",
     },
@@ -592,11 +612,11 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       cleaning: "Limpiando texto",
       pasted: "Pegado",
       error: "Revisar aviso",
-      modelMissing: "Falta modelo Whisper",
+      modelMissing: "Falta un modelo de voz",
       permissionsNeeded: "Permisos pendientes",
       holdPrompt: (keyLabel) => `Mantén ${keyLabel} en cualquier app para dictar.`,
       togglePrompt: (keyLabel) => `Pulsa ${keyLabel} en cualquier app para iniciar o detener.`,
-      modelMissingHint: "Descarga un modelo Whisper local en Modelos para empezar.",
+      modelMissingHint: "Descarga un modelo de voz local en Modelos para empezar.",
       permissionsNeededHint: "Autoriza Micrófono y Accesibilidad abajo para dictar en cualquier app.",
       openModels: "Abrir Modelos",
       openSetup: "Abrir Guía",
@@ -609,7 +629,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       hold: "Mantener",
       toggle: "Alternar",
       dictationLanguageLabel: "Idioma de dictado",
-      dictationLanguageHint: "Idioma hablado que reconoce Whisper.",
+      dictationLanguageHint: "El idioma en que hablas al dictar.",
       dictationLanguageAria: "Idioma de dictado",
       auto: "Auto",
       indicatorSection: "Indicador flotante y pegado",
@@ -642,10 +662,16 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       shortcutInactive: "Inactivo",
     },
     models: {
-      sectionTitle: "Modelos Whisper",
+      sectionTitle: "Modelos de voz",
       sectionFooter:
         "Se descargan una sola vez en Application Support y corren en local en Apple Silicon.",
       recommended: "Recomendado",
+      defaultTag: "Predeterminado",
+      whisperSectionTitle: "Alternativa: Whisper",
+      whisperSectionFooter: "Whisper es más lento y pesado, pero se equivoca menos, sobre todo con términos técnicos.",
+      offer: "TinyASR (38 MB) es más rápido y liviano que Whisper, pero se equivoca más.",
+      offerTry: "Probarlo",
+      offerDismiss: "No, gracias",
       customSectionTitle: "Modelo personalizado",
       customFileLabel: "Archivo GGML (.bin)",
       dialogTitle: "Seleccionar archivo GGML (.bin)",
@@ -657,15 +683,19 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       catalog: {
         base: {
           name: "Whisper Base",
-          summary: "El más rápido y liviano. Ideal para probar.",
+          summary: "El Whisper más liviano.",
         },
         small: {
           name: "Whisper Small",
-          summary: "Mejor equilibrio entre velocidad y precisión en español e inglés.",
+          summary: "Whisper de tamaño intermedio.",
         },
         "large-v3-turbo-q5_0": {
           name: "Whisper Large v3 Turbo",
-          summary: "Máxima precisión en acentos, nombres propios y cambio ES/EN.",
+          summary: "El Whisper más grande de la lista. Se equivoca menos que TinyASR.",
+        },
+        "tinyasr-es-en": {
+          name: "TinyASR",
+          summary: "Rápido y liviano, sin usar la GPU. Para español e inglés.",
         },
       },
     },
@@ -678,13 +708,13 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       light: "Suave",
       medium: "Media",
       providerLabel: "Motor de limpieza",
-      providerHint: "Solo queda un motor activo en RAM a la vez para ahorrar recursos.",
+      providerHint: "Las reglas son instantáneas. Un modelo además reescribe, pero tarda más y puede cambiar el sentido.",
       providerAria: "Motor de limpieza",
       providerInApp: "En la app",
       providerExternal: "Servidor local",
       providerRulesOnly: "Solo reglas",
       rulesOnlyFooter:
-        "Limpieza determinista ES/EN instantánea (< 1 ms, 0 MB RAM). El modelo GGUF interno se descarga de la memoria.",
+        "Instantánea y sin modelo. Quita muletillas y palabras repetidas sin querer.",
       customGgufLabel: "Archivo GGUF propio (.gguf)",
       customGgufDialogTitle: "Seleccionar modelo local (.gguf)",
       externalSectionTitle: "Servidor local o en red (Ollama, LM Studio, MLX)",
@@ -732,11 +762,13 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
         "eh, este... nos vemos mañana a las dos, mejor a las tres en la oficina.Además revisa dotfn.dev",
       sampleAria: "Texto de prueba para limpieza",
       glossaryTitle: "Palabras personalizadas",
-      glossaryHint: "Nombres, siglas o términos que Whisper y la limpieza deben reconocer (hasta 50).",
+      glossaryHint: "Nombres, siglas o términos que el dictado y la limpieza deben reconocer (hasta 50).",
       glossaryPlaceholder: "Agregar una palabra o nombre…",
       glossaryAdd: "Agregar",
       glossaryEmpty: "Todavía no hay palabras personalizadas.",
       glossaryRemoveAria: (word) => `Quitar ${word}`,
+      technicalTermsLabel: "Corregir términos técnicos",
+      technicalTermsHint: "Escribe Qwen, merge o GitHub cuando TinyASR oye algo parecido.",
       learnedTitle: "Correcciones aprendidas",
       learnedHint: "Se aplican antes de la limpieza, sin costo de latencia.",
       learnedEmpty: "Editá cualquier dictado en Historial para enseñar correcciones de una palabra.",
@@ -771,14 +803,14 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
     onboarding: {
       title: "Configuración",
       headline: "Configura Dicta",
-      subtitle: "Autoriza dos permisos de macOS y elige un modelo Whisper local.",
+      subtitle: "Autoriza dos permisos de macOS mientras se descarga el modelo de voz.",
       permissionsSection: "Permisos",
       microphoneHint: "Captura audio local mientras dictas.",
       accessibilityHint: (keyLabel) =>
         `Escucha ${keyLabel} y pega el texto donde esté el cursor.`,
       enableInSettings: "Abrir Ajustes",
       request: "Solicitar",
-      modelSection: "Modelo Whisper",
+      modelSection: "Modelo de voz",
       customBinButton: "Archivo .bin",
       testSection: "Prueba rápida",
       testFooter: (cap) =>
@@ -802,7 +834,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       readyReturnToField: "Listo · Volvé al campo (⌘V)",
       errorFallback: "Error en dictado",
       micPermissionRequired: "Falta permiso de Micrófono",
-      modelMissing: "Falta modelo Whisper",
+      modelMissing: "Falta un modelo de voz",
       sttTimeout: "Tiempo de espera agotado",
       minimalBarAria: (cap) => `Dicta listo (${cap})`,
     },
@@ -833,7 +865,7 @@ export const translations: Record<ResolvedUiLanguage, TranslationDict> = {
       privacyLabel: "Privacidad",
       privacyValue: "100 % local · Sin audio en disco ni nube",
       engineLabel: "Motor",
-      engineValue: "whisper.cpp + llama.cpp (Metal)",
+      engineValue: "whisper.cpp + llama.cpp (Metal) · tinyasr (CPU)",
       stackLabel: "Construido con",
       stackValue: "Tauri 2 · Rust · React",
     },

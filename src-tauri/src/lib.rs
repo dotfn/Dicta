@@ -27,7 +27,8 @@ use crate::pipeline::inject::{
 };
 use crate::pipeline::learning::learn_replacements;
 use crate::pipeline::local_llm;
-use crate::pipeline::stt::{sanitize_transcript, WhisperEngine};
+use crate::pipeline::stt::sanitize_transcript;
+use crate::pipeline::stt_engine::{SttEngine, SttRequest};
 use crate::pipeline::{DictationRecord, PipelineMetrics, PipelinePhase, PipelineStateEvent};
 
 use chrono::Utc;
@@ -195,12 +196,38 @@ pub struct ActiveDownload {
     pub cancel: Arc<AtomicBool>,
 }
 
+type DownloadSlot = Mutex<Option<ActiveDownload>>;
+
+/// Registers a new download, cancels the one it replaces and returns the flag that stops it.
+fn begin_download(slot: &DownloadSlot, model_id: &str) -> Arc<AtomicBool> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut active) = slot.lock() {
+        let replaced = active.replace(ActiveDownload {
+            model_id: model_id.to_string(),
+            cancel: Arc::clone(&cancel),
+        });
+        if let Some(old) = replaced {
+            old.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+    cancel
+}
+
+/// Frees the slot, unless a newer download has taken it.
+fn end_download(slot: &DownloadSlot, cancel: &Arc<AtomicBool>) {
+    if let Ok(mut active) = slot.lock() {
+        if active.as_ref().is_some_and(|d| Arc::ptr_eq(&d.cancel, cancel)) {
+            *active = None;
+        }
+    }
+}
+
 pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub config_path: PathBuf,
     pub models_dir: PathBuf,
     pub capturer: Arc<AudioCapturer>,
-    pub whisper: Arc<WhisperEngine>,
+    pub stt: Arc<SttEngine>,
     pub tracker: Arc<PipelineStateTracker>,
     pub hud_vis_gen: Arc<AtomicU64>,
     pub history: Arc<Mutex<VecDeque<DictationRecord>>>,
@@ -396,11 +423,11 @@ fn begin_recording(app: &AppHandle, from_hold_hotkey: bool) -> Result<(), String
     }
 
     let model_path = cfg.resolved_model_path(&state.models_dir);
-    if !model_path.exists() {
+    if !models::is_ready(&state.models_dir, &model_path) {
         let msg = match ui_lang {
-            ResolvedUiLanguage::En => "Download a Whisper model in Settings first".to_string(),
+            ResolvedUiLanguage::En => "Download a speech model in Settings first".to_string(),
             ResolvedUiLanguage::Es => {
-                "Descarga un modelo Whisper en Ajustes antes de dictar".to_string()
+                "Descarga un modelo de voz en Ajustes antes de dictar".to_string()
             }
         };
         let gen = state.set_phase(
@@ -519,7 +546,7 @@ fn finish_recording_and_process(app: AppHandle) {
     let cfg = state.snapshot_config();
     let model_path = cfg.resolved_model_path(&state.models_dir);
     let glossary_prompt = cfg.whisper_initial_prompt();
-    let whisper = Arc::clone(&state.whisper);
+    let stt_engine = Arc::clone(&state.stt);
     let duration_ms = raw_captured.duration_ms;
 
     state.set_phase(
@@ -610,16 +637,24 @@ fn finish_recording_and_process(app: AppHandle) {
 
         // 1. STT (CPU/Metal blocking work with hard timeout)
         let stt_language = cfg.language;
+        let glossary = cfg.custom_words.clone();
+        let own_words = cfg.own_words();
+        let technical_terms = cfg.fix_technical_terms;
         let samples = prepared_samples;
         let stt_join = tokio::time::timeout(
             STT_TIMEOUT,
             tauri::async_runtime::spawn_blocking(move || {
-                whisper.transcribe(
+                stt_engine.transcribe(
                     &model_path,
                     &samples,
-                    stt_language,
-                    ui_lang,
-                    &initial_prompt,
+                    SttRequest {
+                        language: stt_language,
+                        ui_lang,
+                        initial_prompt: &initial_prompt,
+                        glossary: &glossary,
+                        own_words: &own_words,
+                        technical_terms,
+                    },
                 )
             }),
         )
@@ -1170,11 +1205,11 @@ fn save_config(
     }
 
     if old_model_path != new_model_path {
-        state.whisper.invalidate_cache();
+        state.stt.invalidate_cache();
         if new_model_path.is_file() {
-            let whisper_warm = Arc::clone(&state.whisper);
+            let stt_warm = Arc::clone(&state.stt);
             let stt_path = new_model_path.clone();
-            tauri::async_runtime::spawn_blocking(move || whisper_warm.preload(&stt_path));
+            tauri::async_runtime::spawn_blocking(move || stt_warm.preload(&stt_path));
         }
     }
 
@@ -1350,35 +1385,30 @@ async fn download_whisper_model(
     state: State<'_, AppState>,
     model_id: String,
 ) -> Result<String, String> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    if let Ok(mut guard) = state.active_download.lock() {
-        *guard = Some(ActiveDownload {
-            model_id: model_id.clone(),
-            cancel: Arc::clone(&cancel_flag),
-        });
-    }
+    let chosen_before = state.snapshot_config();
+    let cancel_flag = begin_download(&state.active_download, &model_id);
 
     let models_dir = state.models_dir.clone();
     let ui_lang = state.resolved_ui_language();
-    let res =
-        models::download_model(app.clone(), models_dir, model_id.clone(), cancel_flag, ui_lang)
-            .await;
-
-    if let Ok(mut guard) = state.active_download.lock() {
-        *guard = None;
-    }
+    let res = models::download_model(
+        app.clone(),
+        models_dir,
+        model_id.clone(),
+        Arc::clone(&cancel_flag),
+        ui_lang,
+    )
+    .await;
+    end_download(&state.active_download, &cancel_flag);
 
     let path = res?;
 
-    // Automatically select the downloaded model if none is active yet or user downloaded it
-    let mut cfg = state.snapshot_config();
-    cfg.model_id = model_id;
-    cfg.custom_model_path = None;
-    let _ = cfg.save(&state.config_path);
-    if let Ok(mut guard) = state.config.write() {
-        *guard = cfg;
+    // Use the new model, unless the user picked another one while it was downloading.
+    if let Ok(mut cfg) = state.config.write() {
+        if cfg.select_downloaded(&model_id, &chosen_before) {
+            let _ = cfg.save(&state.config_path);
+            state.stt.invalidate_cache();
+        }
     }
-    state.whisper.invalidate_cache();
 
     Ok(path.to_string_lossy().to_string())
 }
@@ -1419,9 +1449,9 @@ fn delete_model(
         ui_lang,
         |target_path, was_active| {
             if was_active {
-                state.whisper.invalidate_cache();
+                state.stt.invalidate_cache();
             } else {
-                state.whisper.invalidate_if_path(target_path);
+                state.stt.invalidate_if_path(target_path);
             }
         },
     )?;
@@ -1444,23 +1474,19 @@ async fn download_cleanup_model(
     state: State<'_, AppState>,
     model_id: String,
 ) -> Result<String, String> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    if let Ok(mut guard) = state.active_download.lock() {
-        *guard = Some(ActiveDownload {
-            model_id: model_id.clone(),
-            cancel: Arc::clone(&cancel_flag),
-        });
-    }
+    let cancel_flag = begin_download(&state.active_download, &model_id);
 
     let models_dir = state.models_dir.clone();
     let ui_lang = state.resolved_ui_language();
-    let res =
-        models::download_model(app.clone(), models_dir, model_id.clone(), cancel_flag, ui_lang)
-            .await;
-
-    if let Ok(mut guard) = state.active_download.lock() {
-        *guard = None;
-    }
+    let res = models::download_model(
+        app.clone(),
+        models_dir,
+        model_id.clone(),
+        Arc::clone(&cancel_flag),
+        ui_lang,
+    )
+    .await;
+    end_download(&state.active_download, &cancel_flag);
 
     let path = res?;
 
@@ -1766,20 +1792,24 @@ pub fn run() {
             let config_path = app_data_dir.join("config.json");
             let models_dir = app_data_dir.join("models");
             let _ = std::fs::create_dir_all(&models_dir);
+            models::remove_stale_parts(&models_dir);
 
-            let loaded_config = AppConfig::load(&config_path);
-            let whisper_engine = Arc::new(WhisperEngine::new());
+            let mut loaded_config = AppConfig::load(&config_path);
+            if loaded_config.migrate_tinyasr_choice(&models_dir) {
+                let _ = loaded_config.save(&config_path);
+            }
+            let stt_engine = Arc::new(SttEngine::default());
 
             // Sequential Metal warmup in ONE background task: warms Whisper first (so
             // dictation is ready fastest without SSD/shader-compilation contention), then
             // warms the in-app GGUF ONLY when `cleanup_provider == InApp`.
             let warm_cfg = loaded_config.clone();
             let warm_models_dir = models_dir.clone();
-            let whisper_warm = Arc::clone(&whisper_engine);
+            let stt_warm = Arc::clone(&stt_engine);
             tauri::async_runtime::spawn_blocking(move || {
                 let warm_stt_path = warm_cfg.resolved_model_path(&warm_models_dir);
                 if warm_stt_path.is_file() {
-                    whisper_warm.preload(&warm_stt_path);
+                    stt_warm.preload(&warm_stt_path);
                 }
                 if warm_cfg.should_use_in_app_llm() {
                     let warm_path = warm_cfg.resolved_cleanup_model_path(&warm_models_dir);
@@ -1818,7 +1848,7 @@ pub fn run() {
                 config_path,
                 models_dir,
                 capturer: Arc::new(AudioCapturer::new()),
-                whisper: whisper_engine,
+                stt: stt_engine,
                 tracker: Arc::new(PipelineStateTracker::new()),
                 hud_vis_gen: Arc::new(AtomicU64::new(0)),
                 history: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_HISTORY))),
@@ -1892,6 +1922,18 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_download_cannot_free_the_slot_of_a_new_one() {
+        let slot = Mutex::new(None);
+        let old = begin_download(&slot, "small");
+        let new = begin_download(&slot, "small");
+        assert!(old.load(Ordering::Relaxed) && !new.load(Ordering::Relaxed));
+        end_download(&slot, &old);
+        assert!(slot.lock().unwrap().is_some());
+        end_download(&slot, &new);
+        assert!(slot.lock().unwrap().is_none());
+    }
 
     #[test]
     fn silence_abort_leaves_tracker_idle_and_allows_immediate_next_dictation() {

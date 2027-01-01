@@ -29,6 +29,10 @@ nnnoiseless = { version = "0.5", default-features = false }
 whisper-rs = { version = "0.16", features = ["metal"] }
 llama-cpp-2 = { version = "0.1.161", features = ["metal"] }
 llama-cpp-sys-2 = "0.1.161"
+# Vendored at an exact upstream commit, see vendor/tinyasr/VENDORED.md
+tinyasr = { path = "vendor/tinyasr" }
+flate2 = "1"
+sha2 = "0.10"
 arboard = "3"
 regex = "1"
 chrono = { version = "0.4", features = ["serde"] }
@@ -40,9 +44,17 @@ log = "0.4"
 block2 = "0.6"
 core-foundation = "0.10"
 core-graphics = "0.24"
+libc = "0.2"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSThread", "NSLocale", "NSArray"] }
 objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSApplication", "NSRunningApplication", "NSPanel"] }
+
+# INT4 kernels are unusably slow without optimizations, also in `tauri dev`.
+[profile.dev.package.tinyasr]
+opt-level = 3
+
+[profile.release.package.tinyasr]
+codegen-units = 1
 
 [profile.release]
 opt-level = 3
@@ -51,7 +63,3 @@ strip = "none"
 
 [profile.release.build-override]
 strip = "none"
-
-
-
-

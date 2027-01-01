@@ -1,9 +1,9 @@
 use crate::config::{
-    AppConfig, CleanupIntensity, CleanupProvider, LearnedReplacement, ResolvedUiLanguage,
+    own_words, AppConfig, CleanupIntensity, CleanupProvider, LearnedReplacement, ResolvedUiLanguage,
     MAX_LEARNED_REPLACEMENTS,
 };
 use crate::models;
-use crate::pipeline::{external_llm, local_llm};
+use crate::pipeline::{external_llm, local_llm, repeats};
 use crate::pipeline::stt::strip_unsupported_scripts;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -156,7 +156,9 @@ pub async fn clean_transcript_for_config(
         };
     }
 
-    let deterministic = clean_deterministic(&preprocessed);
+    let own_words = cfg.own_words();
+    let preprocessed = repeats::collapse(&preprocessed, &own_words);
+    let deterministic = clean_with_own_words(&preprocessed, &own_words);
 
     // RulesOnly mode: 0 MB RAM, < 1 ms deterministic ES/EN cleanup.
     if cfg.cleanup_provider == CleanupProvider::RulesOnly {
@@ -415,7 +417,9 @@ pub async fn clean_transcript(
         };
     }
 
-    let deterministic = clean_deterministic(&preprocessed);
+    let own_words = own_words(custom_words, learned_replacements);
+    let preprocessed = repeats::collapse(&preprocessed, &own_words);
+    let deterministic = clean_with_own_words(&preprocessed, &own_words);
 
     // Very short 1-2 word utterances don't benefit from an LLM round-trip.
     if trimmed.split_whitespace().count() <= 2 {
@@ -773,6 +777,11 @@ fn strip_abandoned_false_start(raw: &str) -> String {
 /// Deterministic, zero-latency ES/EN filler stripper used when the local model is unavailable
 /// or for very short utterances. Conservative by design so real words are preserved.
 pub fn clean_deterministic(raw: &str) -> String {
+    clean_with_own_words(raw, &[])
+}
+
+/// Like [`clean_deterministic`], without touching repeats of the user's own words.
+fn clean_with_own_words(raw: &str, own_words: &[String]) -> String {
     static RE_START_FILLER: OnceLock<Regex> = OnceLock::new();
     static RE_MID_FILLER: OnceLock<Regex> = OnceLock::new();
     static RE_COMMA_O_SEA: OnceLock<Regex> = OnceLock::new();
@@ -783,7 +792,7 @@ pub fn clean_deterministic(raw: &str) -> String {
 
     // Leading hesitation fillers ("Eh, hola", "Um, I think", "Este... mañana")
     let re_start = RE_START_FILLER.get_or_init(|| {
-        Regex::new(r"(?i)^(?:(?:eh+|emm+|mmm+|um+|uh+|uhm+|er+|este|o\s+sea)[,\.\s…]+)+").unwrap()
+        Regex::new(r"(?i)^(?:(?:eh+|emm+|mmm+|um+|uh+|uhm+|er+)[,\.\s…]+|(?:este|o\s+sea)(?:,|…|\.\.)[,\.\s…]*)+").unwrap()
     });
 
     // Mid-sentence explicit hesitation fillers bounded by punctuation or pauses
@@ -799,9 +808,9 @@ pub fn clean_deterministic(raw: &str) -> String {
         Regex::new(r"(?i),\s*(?:o\s+sea|este)(?:,\s*|\.\.\.\s*|…\s*)").unwrap()
     });
 
-    // Space-preceded "o sea," or "este," followed by a pause
+    // Space-preceded "o sea," or "este..." followed by a pause. "Quiero este, no ese" stays.
     let re_o_sea = RE_O_SEA.get_or_init(|| {
-        Regex::new(r"(?i)\s+(?:o\s+sea|este)(?:,\s*|\.\.\.\s*|…\s*)").unwrap()
+        Regex::new(r"(?i)\s+(?:o\s+sea,\s*|(?:o\s+sea|este)(?:\.\.\.\s*|…\s*))").unwrap()
     });
 
     let re_space_punct =
@@ -815,7 +824,7 @@ pub fn clean_deterministic(raw: &str) -> String {
     out = re_comma_o_sea.replace_all(&out, ", ").to_string();
     out = re_o_sea.replace_all(&out, " ").to_string();
     out = normalize_pause_ellipses(&out);
-    out = collapse_adjacent_duplicates(&out);
+    out = repeats::collapse(&out, own_words);
 
     out = re_multi_comma.replace_all(&out, ",").to_string();
     out = re_space_punct.replace_all(&out, "$1").to_string();
@@ -1062,63 +1071,6 @@ fn capitalize_sentence_start(s: &str) -> String {
         }
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
     }
-}
-
-fn collapse_adjacent_duplicates(text: &str) -> String {
-    let tokens: Vec<&str> = text.split_whitespace().collect();
-    if tokens.len() < 2 {
-        return text.to_string();
-    }
-
-    let is_plain_word = |tok: &str| !tok.is_empty() && tok.chars().all(|c| c.is_alphabetic());
-    let norm = |tok: &str| {
-        tok.trim_matches(|c: char| !c.is_alphanumeric())
-            .to_lowercase()
-    };
-
-    // Pass 1: single-word adjacent stutter collapse ("el el" -> "el")
-    let mut single: Vec<&str> = Vec::with_capacity(tokens.len());
-    let mut prev_norm = String::new();
-    for &token in &tokens {
-        let n = norm(token);
-        if !n.is_empty() && n == prev_norm && is_plain_word(token) {
-            continue;
-        }
-        prev_norm = n;
-        single.push(token);
-    }
-
-    // Pass 2: immediate 2-word and 3-word phrase stutter collapse
-    // (e.g. "que yo que yo" -> "que yo", "para ver para ver" -> "para ver")
-    let mut out: Vec<&str> = Vec::with_capacity(single.len());
-    let mut i = 0;
-    while i < single.len() {
-        let mut skipped = false;
-        for span in [3usize, 2usize] {
-            if out.len() >= span && i + span <= single.len() {
-                let prev_slice = &out[out.len() - span..];
-                let next_slice = &single[i..i + span];
-                let all_alpha = prev_slice.iter().all(|t| is_plain_word(t))
-                    && next_slice.iter().all(|t| is_plain_word(t));
-                if all_alpha
-                    && prev_slice
-                        .iter()
-                        .zip(next_slice.iter())
-                        .all(|(a, b)| norm(a) == norm(b))
-                {
-                    i += span;
-                    skipped = true;
-                    break;
-                }
-            }
-        }
-        if !skipped {
-            out.push(single[i]);
-            i += 1;
-        }
-    }
-
-    out.join(" ")
 }
 
 /// Returns true when a short utterance is already clean enough that running the local
@@ -1482,7 +1434,7 @@ fn trim_dangling_trailing_connector(before: &str) -> String {
 fn strip_leading_hesitation(s: &str) -> String {
     static RE_LEAD_HESITATION: OnceLock<Regex> = OnceLock::new();
     let re = RE_LEAD_HESITATION.get_or_init(|| {
-        Regex::new(r"(?i)^(?:(?:eh+|emm+|mmm+|um+|uh+|uhm+|er+|este|o\s+sea)[,\.\s…]+)+").unwrap()
+        Regex::new(r"(?i)^(?:(?:eh+|emm+|mmm+|um+|uh+|uhm+|er+)[,\.\s…]+|(?:este|o\s+sea)(?:,|…|\.\.)[,\.\s…]*)+").unwrap()
     });
     let stripped = re.replace(s.trim(), "");
     let trimmed = stripped.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
@@ -1763,6 +1715,10 @@ mod tests {
 
     #[test]
     fn deterministic_preserves_meaningful_este() {
+        for text in ["Este documento es largo.", "O sea que no viene."] {
+            assert_eq!(clean_deterministic(text), text);
+            assert_eq!(strip_leading_hesitation(text), text);
+        }
         let input = "Necesito revisar este documento hoy";
         assert_eq!(
             clean_deterministic(input),
