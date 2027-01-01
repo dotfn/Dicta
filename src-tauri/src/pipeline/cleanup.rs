@@ -1,5 +1,5 @@
 use crate::config::{
-    AppConfig, CleanupIntensity, CleanupProvider, LearnedReplacement, ResolvedUiLanguage,
+    own_words, AppConfig, CleanupIntensity, CleanupProvider, LearnedReplacement, ResolvedUiLanguage,
     MAX_LEARNED_REPLACEMENTS,
 };
 use crate::models;
@@ -156,8 +156,9 @@ pub async fn clean_transcript_for_config(
         };
     }
 
-    let preprocessed = repeats::collapse(&preprocessed);
-    let deterministic = clean_deterministic(&preprocessed);
+    let own_words = cfg.own_words();
+    let preprocessed = repeats::collapse(&preprocessed, &own_words);
+    let deterministic = clean_with_own_words(&preprocessed, &own_words);
 
     // RulesOnly mode: 0 MB RAM, < 1 ms deterministic ES/EN cleanup.
     if cfg.cleanup_provider == CleanupProvider::RulesOnly {
@@ -416,8 +417,9 @@ pub async fn clean_transcript(
         };
     }
 
-    let preprocessed = repeats::collapse(&preprocessed);
-    let deterministic = clean_deterministic(&preprocessed);
+    let own_words = own_words(custom_words, learned_replacements);
+    let preprocessed = repeats::collapse(&preprocessed, &own_words);
+    let deterministic = clean_with_own_words(&preprocessed, &own_words);
 
     // Very short 1-2 word utterances don't benefit from an LLM round-trip.
     if trimmed.split_whitespace().count() <= 2 {
@@ -775,6 +777,11 @@ fn strip_abandoned_false_start(raw: &str) -> String {
 /// Deterministic, zero-latency ES/EN filler stripper used when the local model is unavailable
 /// or for very short utterances. Conservative by design so real words are preserved.
 pub fn clean_deterministic(raw: &str) -> String {
+    clean_with_own_words(raw, &[])
+}
+
+/// Like [`clean_deterministic`], without touching repeats of the user's own words.
+fn clean_with_own_words(raw: &str, own_words: &[String]) -> String {
     static RE_START_FILLER: OnceLock<Regex> = OnceLock::new();
     static RE_MID_FILLER: OnceLock<Regex> = OnceLock::new();
     static RE_COMMA_O_SEA: OnceLock<Regex> = OnceLock::new();
@@ -817,7 +824,7 @@ pub fn clean_deterministic(raw: &str) -> String {
     out = re_comma_o_sea.replace_all(&out, ", ").to_string();
     out = re_o_sea.replace_all(&out, " ").to_string();
     out = normalize_pause_ellipses(&out);
-    out = repeats::collapse(&out);
+    out = repeats::collapse(&out, own_words);
 
     out = re_multi_comma.replace_all(&out, ",").to_string();
     out = re_space_punct.replace_all(&out, "$1").to_string();

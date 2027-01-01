@@ -8,14 +8,31 @@
 /// Words people repeat on purpose, or that can correctly appear twice in a row.
 const KEEP: &str = "no sí si ya muy mucho mucha muchos muchas tan tanto tanta casi bien mal todo toda todos todas \
 nada nunca luego pronto rápido lento despacio lejos cerca tarde temprano solo sólo poco poca chico grande lindo feo hola \
-chau dale gracias bueno vamos ja je ji ha bla pan vino café claro igual fuerte alto bajo largo igualito \
+chau dale gracias bueno vamos ja je ji ha punto point pan vino café claro igual fuerte alto bajo largo igualito \
 yes yeah very really so that had her is do will was long far many much hey hi bye hello never please now well hot big \
 good more too haha wow ok okay go wait right";
 
-/// Number words: a repeated figure is a code, not a stutter.
+/// Number words: a repeated figure is a code, not a stutter. Kept in phrases too.
 const NUMBERS: &str = "cero uno una un dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince \
-veinte treinta cuarenta cincuenta sesenta setenta ochenta noventa cien ciento mil zero oh one two three four five six \
-seven eight nine ten eleven twelve twenty thirty forty fifty sixty seventy eighty ninety hundred thousand";
+dieciséis dieciseis diecisiete dieciocho diecinueve veintiuno veintiuna veintiún veintiun veintidós veintidos \
+veintitrés veintitres veinticuatro veinticinco veintiséis veintiseis veintisiete veintiocho veintinueve \
+veinte treinta cuarenta cincuenta sesenta setenta ochenta noventa cien ciento \
+doscientos doscientas trescientos trescientas cuatrocientos cuatrocientas quinientos quinientas seiscientos \
+seiscientas setecientos setecientas ochocientos ochocientas novecientos novecientas mil miles millón millon millones \
+zero oh one two three four five six \
+seven eight nine ten eleven twelve \
+thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred hundreds thousand \
+thousands million millions billion billions";
+
+/// Names of letters that are not everyday words. A word spelled out loud is data.
+const LETTERS: &str = "be ce efe ge hache jota ka ele eme ene eñe pe cu erre uve equis ye zeta \
+bee cee dee gee jay kay tee vee ex zee zed";
+
+/// Names of letters that are also everyday words: only data next to another letter.
+const MAYBE_LETTERS: &str = "a de e i o ese te u ve doble";
+
+/// Sounds, which come in twos and threes.
+const SOUNDS: &str = "blah bla knock toc tic tac tick tock";
 
 /// Words that leave a phrase unfinished. Repeating one is a restart even across a comma.
 const LINKS: &str = "el la los las unos unas de del en que y a al con por para se me te lo le les mi tu su como cuando \
@@ -32,6 +49,16 @@ fn has(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|w| w == word)
 }
 
+/// Words that are data wherever they appear.
+fn is_data(word: &str) -> bool {
+    let consonant = || {
+        let mut letters = word.chars();
+        letters.next().is_some_and(|c| !"aeiouy".contains(c)) && letters.next().is_none()
+    };
+    has(NUMBERS, word) || has(LETTERS, word) || has(SOUNDS, word) || consonant()
+}
+
+#[derive(Clone)]
 struct Word {
     text: String,
     /// Lowercase, without the punctuation around it.
@@ -41,6 +68,8 @@ struct Word {
     /// Like `bare`, but may end in a comma or an ellipsis.
     paused: bool,
     capital: bool,
+    /// Part of one of the user's own words or taught corrections.
+    own: bool,
 }
 
 impl Word {
@@ -59,13 +88,32 @@ impl Word {
             bare: letters(text),
             paused: letters(open) && pause != ".",
             capital: core.chars().next().is_some_and(char::is_uppercase),
+            own: false,
         }
     }
 }
 
-pub fn collapse(text: &str) -> String {
+/// Marks every place where one of the user's own words appears, also when it has several.
+fn mark_own(words: &mut [Word], own_words: &[String]) {
+    for own in own_words {
+        let own: Vec<String> = own.split_whitespace().map(|w| Word::new(w).plain).collect();
+        if own.is_empty() || own.len() > words.len() {
+            continue;
+        }
+        for at in 0..=words.len() - own.len() {
+            let here = &mut words[at..at + own.len()];
+            if here.iter().zip(&own).all(|(w, o)| w.plain == *o) {
+                here.iter_mut().for_each(|w| w.own = true);
+            }
+        }
+    }
+}
+
+/// Repeats that include one of `own_words` are left alone.
+pub fn collapse(text: &str, own_words: &[String]) -> String {
     let mut out: Vec<Word> = Vec::new();
-    let words: Vec<Word> = text.split_whitespace().map(Word::new).collect();
+    let mut words: Vec<Word> = text.split_whitespace().map(Word::new).collect();
+    mark_own(&mut words, own_words);
     let mut at = 0;
     'next: while at < words.len() {
         for span in (1..=5).rev() {
@@ -80,7 +128,7 @@ pub fn collapse(text: &str) -> String {
                 let first = out.len() - span;
                 let capital = out[first].capital;
                 out.truncate(first);
-                out.extend(again.iter().map(|w| Word::new(&w.text)));
+                out.extend_from_slice(again);
                 if capital && !out[first].capital {
                     out[first] = Word::new(&capitalized(&again[0].text));
                 }
@@ -88,7 +136,7 @@ pub fn collapse(text: &str) -> String {
                 continue 'next;
             }
         }
-        out.push(Word::new(&words[at].text));
+        out.push(words[at].clone());
         at += 1;
     }
     out.iter()
@@ -114,13 +162,18 @@ fn is_accident(said: &[Word], again: &[Word], before: Option<&Word>, next: Optio
     if !said[..span - 1].iter().all(|w| w.bare)
         || !last.paused
         || !again[..span - 1].iter().all(|w| w.bare)
-        || said.iter().any(|w| has(NUMBERS, &w.plain))
+        || said.iter().chain(again).any(|w| w.own || is_data(&w.plain))
     {
         return false;
     }
     let word = last.plain.as_str();
     let pause = !last.bare;
     if span == 1 {
+        let beside_letter =
+            [before, next].into_iter().flatten().any(|w| has(LETTERS, &w.plain));
+        if has(MAYBE_LETTERS, word) && beside_letter {
+            return false;
+        }
         // "A A" and "IBM IBM" may be codes; "Duran Duran" is a name.
         let name = last.capital && (again[0].capital || (word.len() == 1 && before.is_some()));
         // "I told you you could", "the call I'd been waiting for for weeks"
@@ -182,10 +235,14 @@ mod tests {
             ("pan, leche y y queso", "pan, leche y queso"),
             ("mirá los los, tres", "mirá los, tres"),
             ("está en la en la en la casa", "está en la casa"),
+            ("vení vení, mirá", "vení, mirá"),
+            ("quedó rojo rojo", "quedó rojo"),
+            ("voy a a salir de de acá", "voy a salir de acá"),
+            ("el punto es que el punto es que llueve", "el punto es que llueve"),
             ("fijate si si podés", "fijate si podés"),
             ("parte de la computación, de la computación, que", "parte de la computación, que"),
         ] {
-            assert_eq!(collapse(said), meant);
+            assert_eq!(collapse(said, &[]), meant);
         }
     }
 
@@ -212,12 +269,38 @@ mod tests {
             "no sé, no sé qué hacer",
             "Cómo como depende de la hora",
             "treinta y dos treinta y dos",
+            "son veintiuno veintiuno",
+            "dieciséis dieciséis y diecinueve diecinueve",
+            "mil quinientos quinientos",
+            "dos millones millones",
+            "three point point five",
+            "tres punto punto cinco",
+            "seventeen seventeen",
+            "two million million",
+            "el código es be be efe",
+            "equis equis uve",
+            "efe a a be",
+            "jota de de",
+            "the code is b b x",
+            "blah blah blah",
+            "knock knock",
+            "toc toc",
+            "tic tac tic tac",
             "very, very good",
             "I told you you could do it",
             "el viaje desde A a B",
             "",
         ] {
-            assert_eq!(collapse(text), text);
+            assert_eq!(collapse(text, &[]), text);
         }
+    }
+    #[test]
+    fn leaves_the_users_own_words_alone() {
+        let own = ["Bora Bora".to_string(), "sumi".to_string()];
+        for text in ["me gusta bora bora", "dijo Sumi sumi", "con sumi con sumi"] {
+            assert_eq!(collapse(text, &own), text);
+        }
+        assert_eq!(collapse("voy a a bora bora", &own), "voy a bora bora");
+        assert_eq!(collapse("la bora la bora", &own), "la bora");
     }
 }
