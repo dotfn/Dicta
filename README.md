@@ -2,7 +2,7 @@
 
 Local, private push-to-talk dictation for **macOS Apple Silicon**.
 
-Everything runs on your Mac: native CoreAudio capture, multilingual **whisper.cpp + Metal** transcription, mutually exclusive text cleanup (**in-app Metal GGUF**, **your own local/LAN LLM server**, or **0 MB rules-only**), target-anchored pasting, and zero audio ever written to disk or sent to the cloud.
+Everything runs on your Mac: native CoreAudio capture, Spanish and English transcription with **TinyASR** (or multilingual **whisper.cpp + Metal**), mutually exclusive text cleanup (**0 MB rules-only**, **in-app Metal GGUF**, or **your own local/LAN LLM server**), target-anchored pasting, and zero audio ever written to disk or sent to the cloud.
 
 ---
 
@@ -29,12 +29,12 @@ You can also download `Dicta_<version>_aarch64.dmg` directly from [GitHub Releas
 ## Highlights
 
 - **Global push-to-talk or toggle:** Hold `Fn / Globe` (or Right Option, Left Option, Right Command, Right Control) in any macOS app. Press `Esc` anytime to cancel; shortcut chords (`⌥+←`, `⌘+C`, `Fn+Backspace`) are automatically filtered out.
-- **Native Metal Whisper STT:** Persistent Metal `WhisperState` that always encodes the full 30 s window. Shortening it was faster but made the model repeat whole sentences. About 1.5 s per dictation on Apple M4 for `large-v3-turbo-q5_0`.
-- **Optional TinyASR engine:** a ~38 MB CPU-only model for Spanish and English, for the fastest transcription and the lowest memory use.
+- **TinyASR by default:** a ~38 MB speech model for Spanish and English that runs on the CPU, with the fastest transcription and the lowest memory use. New installs download it during setup.
+- **Whisper as an alternative:** slower and heavier; worth it only if you dictate a lot of technical terms. Persistent Metal `WhisperState` that always encodes the full 30 s window. Shortening it was faster but made the model repeat whole sentences. About 1.5 s per dictation on Apple M4 for `large-v3-turbo-q5_0`.
 - **Mutually exclusive cleanup engines (zero duplicate RAM):**
-  - **In-app Metal GGUF:** Download Qwen2.5 (`0.5B`, `1.5B` recommended, `3B`) or pick any custom `.gguf` on disk (auto-detects ChatML / Llama 3 / Gemma / Mistral / Phi templates) with KV-cache prefix caching.
+  - **Rules-only (default on new installs):** `< 1 ms`, `0 MB` extra RAM. Removes fillers and words repeated by accident ("quiero que que el botón"), and keeps deliberate repeats ("muy muy", "no, no").
+  - **In-app Metal GGUF:** Rewrites the text with a model, which takes longer and can change the meaning. Download Qwen2.5 (`0.5B`, `1.5B` recommended, `3B`) or pick any custom `.gguf` on disk (auto-detects ChatML / Llama 3 / Gemma / Mistral / Phi templates) with KV-cache prefix caching.
   - **Local or LAN Server (BYOM):** Connect Ollama, LM Studio, `llama-server`, or MLX-LM (localhost or LAN IP, optional Bearer API key). Switching immediately unloads the in-app GGUF from RAM.
-  - **Rules-only:** `< 1 ms`, `0 MB` extra RAM deterministic ES/EN cleanup.
 - **Strict word preservation & punctuation polish:** Anti-drift recall guard blocks LLMs from chopping real words, enforces numeric invariance, and balances ES/EN punctuation (`¿...?`, `¡...!`).
 - **Target-anchor pasting:** Snapshots your active app, window, and tab when you start dictating. If you switch to another window or tab just to read while dictating, Dicta returns to your original input — or holds the text safely in the clipboard and auto-pastes as soon as you switch back.
 - **100 % local & private:** Audio lives strictly in RAM during recording and is freed right after transcription. History (last 20 dictations) lives in RAM for the current session only.
@@ -45,9 +45,9 @@ You can also download `Dicta_<version>_aarch64.dmg` directly from [GitHub Releas
 
 ```text
 ┌──────────────────────┐   ┌─────────────────────────┐   ┌────────────────────────────────┐   ┌─────────────────────────────┐
-│ 1. Capture (cpal)    │ ▶ │ 2. STT (whisper-rs)     │ ▶ │ 3. Cleanup (1 active engine)   │ ▶ │ 4. Target-Anchor Inject     │
-│ CoreAudio → 16 kHz   │   │ Metal GPU · warm state  │   │ • In-app Metal GGUF (KV cache) │   │ Preserves original app/tab  │
-│ High-pass + adaptive │   │ Full 30 s context       │   │ • External OpenAI-compat LAN   │   │ Smart spacing & casing      │
+│ 1. Capture (cpal)    │ ▶ │ 2. STT (1 active engine)│ ▶ │ 3. Cleanup (1 active engine)   │ ▶ │ 4. Target-Anchor Inject     │
+│ CoreAudio → 16 kHz   │   │ • TinyASR (CPU, default)│   │ • In-app Metal GGUF (KV cache) │   │ Preserves original app/tab  │
+│ High-pass + adaptive │   │ • Whisper (Metal GPU)   │   │ • External OpenAI-compat LAN   │   │ Smart spacing & casing      │
 │ RNNoise + sinc DSP   │   │ ES / EN / Auto          │   │ • Deterministic rules (< 1 ms) │   │ + Return auto-paste watcher │
 └──────────────────────┘   └─────────────────────────┘   └────────────────────────────────┘   └─────────────────────────────┘
 ```
@@ -62,10 +62,10 @@ Model weights are **not** bundled in this repository or `.dmg` — you download 
 
 | Model | Type | Size | License |
 | --- | --- | ---: | --- |
+| TinyASR (ES/EN) *(default)* | STT (CPU) | ~38 MB | Apache-2.0 (includes Silero VAD, MIT) |
 | Whisper Base | STT (GGML) | ~148 MB | MIT |
-| Whisper Small *(recommended)* | STT (GGML) | ~488 MB | MIT |
+| Whisper Small | STT (GGML) | ~488 MB | MIT |
 | Whisper Large v3 Turbo Q5 | STT (GGML) | ~574 MB | MIT |
-| TinyASR (ES/EN) | STT (CPU) | ~38 MB | Apache-2.0 (includes Silero VAD, MIT) |
 | Qwen2.5 0.5B Instruct Q4_K_M | Cleanup (GGUF) | ~380 MB | Apache-2.0 |
 | Qwen2.5 1.5B Instruct Q4_K_M *(recommended)* | Cleanup (GGUF) | ~941 MB | Apache-2.0 |
 | Qwen2.5 3B Instruct Q4_K_M | Cleanup (GGUF) | ~1.8 GB | Qwen Research (non-commercial) |
